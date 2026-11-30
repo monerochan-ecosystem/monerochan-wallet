@@ -1,12 +1,15 @@
 import { html, renderRoot } from "@spirobel/mininext";
 import { router } from "./router";
 import { initSidebar, initToolInvocation, selectedWalletRouteStore } from "./init";
-import { allWallets } from "./segments/walletRoute";
+import { allWallets, navigateToFirstWallet } from "./segments/walletRoute";
 
 const container = document.getElementById("container");
 if (!container) throw new Error("Could not find container element");
 // Restore the route before the first wallet render.
-await initSidebar();
+await initSidebar().catch((error) => {
+  console.error("sidebar start failed", error);
+  navigateToFirstWallet();
+});
 
 function saveSelectedWalletRoute() {
   void selectedWalletRouteStore.save(window.location.hash.slice(1), allWallets())

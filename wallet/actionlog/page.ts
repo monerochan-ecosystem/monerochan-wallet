@@ -1,6 +1,7 @@
 import {
   canRebroadcastTx,
   canReleaseInputs,
+  convertBigIntAmount,
   getToolUiByPermissions,
   txFailed,
   type ActionLogEvent,
@@ -11,8 +12,7 @@ import { html, type MiniHtmlString } from "@spirobel/mininext";
 import { actionLog, actionLogHeight, actionLogWallets, actionLogWalletsOpened } from "./init";
 import { router } from "./router";
 import { formatConfirmationEta, minedSpendHeight, txLogConfirmationEta } from "../sidebar/segments/toolInfo";
-import { doubleSpendWarning, failedSendState, handoverRetryHint, selfSpendInputs, sendFailureMessage } from "../failedSend";
-import { openSelfSpend } from "./open";
+import { doubleSpendWarning, failedSendState, handoverRetryHint, selfSpendInputs, selfSpendLinks, sendFailureMessage, sendStatus } from "../failedSend";
 
 export type LogWallet = {
   primary_address: string;
@@ -71,6 +71,7 @@ type TxLogRow = {
   log: TxLog & { index: number };
   inputsReserved: boolean;
   minedHeight?: number;
+  recovery?: { original?: number; selfSpend?: number };
 };
 
 let txlogRecovery: { key: string; open: boolean; confirm: boolean; pending: boolean; error: string; rebroadcast?: "pending" | "submitted" } | undefined;
@@ -78,6 +79,7 @@ let txlogRecovery: { key: string; open: boolean; confirm: boolean; pending: bool
 function txLogs(): TxLogRow[] {
   return actionLogWallets().flatMap((wallet) => {
     const cache = wallet.cache;
+    const links = selfSpendLinks(cache);
     return wallet.tx_logs.map((log, index) => {
       const inputs = (log.inputs_index ?? []).flatMap((id) => {
         const input = cache.outputs[id];
@@ -89,6 +91,7 @@ function txLogs(): TxLogRow[] {
         log: { ...log, index },
         inputsReserved: txFailed(log) && failedSendState(cache, index, []).locked,
         minedHeight: minedSpendHeight(inputs),
+        recovery: links.get(index),
       };
     });
   });
@@ -182,6 +185,7 @@ const styles = html`<style>
     padding: 2px 8px;
     color: rgba(255, 255, 255, 0.85);
   }
+  button.log-jump { background: transparent; font: inherit; }
   .log-jump:hover {
     color: white;
     border-color: rgba(255, 255, 255, 0.6);
@@ -191,9 +195,8 @@ const styles = html`<style>
   }
   .log-recovery { margin-top: 16px; }
   .log-recovery > summary { cursor: pointer; }
-  .log-recovery button { background: transparent; font: inherit; }
   .log-recovery button:disabled { cursor: default; opacity: .65; }
-  .log-rebroadcast { display: inline-grid; }
+  .log-rebroadcast { display: inline-grid; margin-bottom: 8px; }
   .log-rebroadcast::before { content: "rebroadcast"; visibility: hidden; }
   .log-rebroadcast::before, .log-rebroadcast span { grid-area: 1 / 1; }
   .log-recovery p, .log-recovery details { margin-top: 8px; }
@@ -360,20 +363,16 @@ function openToolCall(invocationId: string) {
   router.navigate("/invo/:invocationId", { invocationId });
 }
 
-function openTxRow(row: TxLogRow) {
+function openTxRow(wallet: string, index: number) {
   pageInputFocused = false;
-  router.navigate("/tx/:wallet/:index", {
-    wallet: row.wallet,
-    index: String(row.log.index),
-  });
+  router.navigate("/tx/:wallet/:index", { wallet, index: String(index) });
 }
 
-function txStatus(log: TxLogRow["log"]): string {
-  if (log.broadcast_accepted) return "OK";
-  if (!log.sendResult && !log.error) return "sent tx to node";
-  if (log.sendResult?.status) return log.sendResult.status;
-  if (log.error) return "failed";
-  return "no result";
+function txStatus(log: TxLog, recovery?: TxLogRow["recovery"]): string {
+  if (recovery?.selfSpend !== undefined) return "inputs used by self spend";
+  if (recovery?.original !== undefined) return "self spend sent";
+  const status = sendStatus(log);
+  return status.style === "success" ? "accepted for broadcast" : status.message;
 }
 
 function txEtaLine(row: TxLogRow) {
@@ -391,12 +390,12 @@ function txlogItem(row: TxLogRow) {
     .map((p) => `${p.amount ?? ""} ${p.address ?? ""}`)
     .join(" | ");
   const invocationId = log.invocationId;
-  return html`<div class="log-row" id="${id}" onclick=${() => openTxRow(row)}>
-    <div class="log-status">${txStatus(log)}</div>
+  return html`<div class="log-row" id="${id}" onclick=${() => openTxRow(row.wallet, log.index)}>
+    <div class="log-status">${txStatus(log, row.recovery)}</div>
     <div>${formatTime(log.timestamp)}</div>
     ${row.inputsReserved ? html`<div class="log-meta">inputs reserved</div>` : ""}
     <div class="log-meta">
-      ${log.error ?? ""} ${payments}
+      ${log.error ? sendFailureMessage(log.error) : ""} ${payments}
       ${log.inputs_index?.length
         ? html`<span class="log-address">inputs: ${log.inputs_index.join(", ")}</span>`
         : ""}
@@ -570,7 +569,7 @@ function listPage(): MiniHtmlString {
             id="${txBtn}"
             onclick=${(ev: Event) => {
               ev.stopPropagation();
-              openTxRow(tx);
+              openTxRow(tx.wallet, tx.log.index);
             }}
           >
             txlog
@@ -618,12 +617,14 @@ function listPage(): MiniHtmlString {
   </div>`;
 }
 
-function eventLine(ev: ActionLogEvent): MiniHtmlString {
-  return html`<div class="log-event">
-    ${formatTime(ev.timestamp)} ${ev.type} ${ev.stage}
+function eventLine(timestamp: string | number, value: string | MiniHtmlString): MiniHtmlString {
+  return html`<div class="log-event"><span class="log-event-time">${formatTime(timestamp)}</span> ${value}</div>`;
+}
+
+function toolEventLine(ev: ActionLogEvent): MiniHtmlString {
+  return eventLine(ev.timestamp, html`${ev.type} ${ev.stage}
     ${ev.valid ?? ""} ${ev.ok === undefined ? "" : ev.ok ? "ok" : "fail"}
-    ${ev.error ? ` · ${ev.error}` : ""}
-  </div>`;
+    ${ev.error ? ` · ${ev.error}` : ""}`);
 }
 
 function addInfoRow(
@@ -682,14 +683,21 @@ function invoInfo(
   return html`<div class="log-info">${html`<div>${rows}</div>`}${extra ?? ""}</div>`;
 }
 
-function txInfoRows(log: TxLog, wallet: string): MiniHtmlString[] {
+function txInfoRows({ log, wallet, recovery }: TxLogRow): MiniHtmlString[] {
   const rows: MiniHtmlString[] = [];
   addInfoRow(rows, "time", formatTime(log.timestamp));
-  const payments = (log.payments ?? [])
-    .map((payment) => `${payment.amount ?? ""} ${payment.address ?? ""}`)
-    .join(" | ");
-  addInfoRow(rows, "result", [log.error ?? "", payments].filter(Boolean).join(" "));
+  addInfoRow(rows, "recorded send height", log.height);
+  if (log.broadcast_accepted || log.error || log.sendResult) addInfoRow(rows, "send result", txStatus(log));
+  const error = log.error || log.sendResult?.reason;
+  addInfoRow(rows, "error", error ? sendFailureMessage(error) : undefined);
+  if (log.inputs_unlocked) addInfoRow(rows, "input status", "released");
+  if (recovery?.selfSpend !== undefined) addInfoRow(rows, "recovery", "self spend accepted for broadcast");
   addInfoRow(rows, "input indexes", (log.inputs_index ?? []).join(", "));
+  for (const payment of log.payments ?? []) {
+    const atomic = BigInt(payment.amount || "0");
+    const value = atomic > 0n ? `${convertBigIntAmount(atomic)} XMR` : "";
+    addInfoRow(rows, "output", [value, payment?.address].filter(Boolean).join(" "));
+  }
   addInfoRow(rows, "wallet", wallet);
   return rows;
 }
@@ -719,7 +727,7 @@ function detailPage(invocationId: string): MiniHtmlString {
     ${invoInfo(
       invoRows(head),
       tx
-        ? html`<div class="log-jump" id="open-txlog" onclick=${() => openTxRow(tx)}>txlog</div>`
+        ? html`<div class="log-jump" id="open-txlog" onclick=${() => openTxRow(tx.wallet, tx.log.index)}>txlog</div>`
         : undefined,
     )}
     ${head?.toolId === "001" && tx ? txEtaLine(tx) : ""}
@@ -728,7 +736,7 @@ function detailPage(invocationId: string): MiniHtmlString {
     ${evs.length
       ? html`<details class="log-events">
           <summary>events</summary>
-          ${evs.map(eventLine)}
+          ${evs.map(toolEventLine)}
         </details>`
       : html`<div class="log-empty">no events</div>`}
     <div class="log-back" id="log-back" onclick=${goHome}>back</div>
@@ -773,7 +781,7 @@ function txRecoveryActions(row: TxLogRow) {
     ${canRelease ? html`<p>The inputs for this transaction are reserved.</p>` : ""}
     ${showRebroadcast ? html`<button type="button" class="log-jump log-rebroadcast" id="txlog-rebroadcast" disabled=${state.pending || !canRebroadcast} onclick=${() => void recover(() => wallets.rebroadcastTx(params), true)}><span aria-live="polite">${rebroadcastLabel}</span></button>` : ""}
     ${canRelease && !state.confirm ? html`<button type="button" class="log-jump" id="txlog-free-inputs" disabled=${state.pending} onclick=${() => { state.confirm = true; }}>free inputs</button>` : ""}
-    ${canSelfSpend ? html`<button type="button" class="log-jump" id="txlog-self-spend" aria-describedby="txlog-self-spend-hint" disabled=${state.pending} onclick=${() => void recover(() => openSelfSpend(row.wallet, row.log.index))}>self spend</button>
+    ${canSelfSpend ? html`<button type="button" class="log-jump" id="txlog-self-spend" aria-describedby="txlog-self-spend-hint" disabled=${state.pending} onclick=${() => void recover(() => wallets.actionLogOpened.openSidebar({ metadata: { self_spend: { wallet: row.wallet, index: row.log.index } } }))}>self spend</button>
     <p id="txlog-self-spend-hint">Prepare a new payment to this wallet with the listed inputs.${canRelease ? " Free them before you send." : ""}</p>` : ""}
     ${canRelease && state.confirm ? html`<div id="txlog-release-confirmation">
       <p>The original transaction can still be accepted after you free its inputs.</p>
@@ -786,37 +794,44 @@ function txRecoveryActions(row: TxLogRow) {
   </details>`;
 }
 
+function txLogEvents(log: TxLog, selfSpendAttempt?: number | null) {
+  return html`<details class="log-events" id="txlog-events">
+    <summary>events</summary>
+    ${eventLine(log.timestamp, "transaction recorded")}
+    ${log.last_broadcast_at ? eventLine(log.last_broadcast_at, "broadcast attempted") : ""}
+    ${selfSpendAttempt ? eventLine(selfSpendAttempt, "self spend broadcast attempted") : ""}
+  </details>`;
+}
+
+function txLogNavigation({ log, recovery, wallet }: TxLogRow) {
+  const toolCallId = log.invocationId;
+  const selfSpend = recovery?.selfSpend;
+  const original = recovery?.original;
+  return html`${toolCallId
+    ? html`<button type="button" class="log-jump" id="open-tool-call" onclick=${() => openToolCall(toolCallId)}>tool call</button>`
+    : ""}
+  ${selfSpend !== undefined
+    ? html`<button type="button" class="log-jump" id="open-self-spend-tx" onclick=${() => openTxRow(wallet, selfSpend)}>view self spend</button>`
+    : ""}
+  ${original !== undefined
+    ? html`<button type="button" class="log-jump" id="open-original-tx" onclick=${() => openTxRow(wallet, original)}>view original failed send</button>`
+    : ""}`;
+}
+
 function txlogPage(wallet: string, index: string): MiniHtmlString {
   document.onkeydown = null;
-  const row =
-    txLogs().find(
-      (item) => item.wallet === wallet && String(item.log.index) === index,
-    ) ?? null;
-  const toolCallId = row?.log.invocationId;
-  const log = row?.log;
+  const logs = txLogs();
+  const row = logs.find((item) => item.wallet === wallet && String(item.log.index) === index);
+  const selfSpend = logs.find((item) => item.wallet === wallet && item.log.index === row?.recovery?.selfSpend);
   return html`<div class="log-page">
     ${styles}
     <div class="log-home" id="log-home" onclick=${goHome}>action log</div>
     <div class="log-title">txlog</div>
-    <div class="log-status">${log ? txStatus(log) : ""}</div>
-    ${log
-      ? invoInfo(
-          txInfoRows(log, wallet),
-          log.invocationId
-            ? html`<div
-                class="log-jump"
-                id="open-tool-call"
-                onclick=${() => {
-                  if (toolCallId) openToolCall(toolCallId);
-                }}
-              >
-                tool call
-              </div>`
-            : undefined,
-        )
-      : html`<div class="log-empty">no send</div>`}
+    <div class="log-status">${row ? txStatus(row.log, row.recovery) : ""}</div>
+    ${row ? invoInfo(txInfoRows(row), txLogNavigation(row)) : html`<div class="log-empty">no send</div>`}
     ${row ? txEtaLine(row) : ""}
     ${row ? txRecoveryActions(row) : ""}
+    ${row ? txLogEvents(row.log, selfSpend?.log.last_broadcast_at) : ""}
     <div class="log-back" id="log-back" onclick=${goHome}>back</div>
   </div>`;
 }
