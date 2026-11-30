@@ -161,3 +161,93 @@ test("returning from a manual TxLog detail shows the transaction list", async ()
     expect(actionLogList().renderBackend()).toContain('id="txlog-payer-0"');
   } finally { rows.mockRestore(); if (doc) Object.defineProperty(globalThis, "document", doc); else Reflect.deleteProperty(globalThis, "document"); }
 });
+
+test("a received transaction has details without creating a send log", async () => {
+  const init = await import("../wallet/actionlog/init");
+  const { actionLogTx } = await import("../wallet/actionlog/page");
+  const hash = "a".repeat(64);
+  const logs: unknown[] = [];
+  const selected = spyOn(init, "actionLogWallets").mockReturnValue([{ primary_address: "receiver", cache: { outputs: {}, tx_logs: logs }, tx_logs: logs, transactions: [{ tx_hash: hash, amount: 1230000000000n, outputs: [{ block_timestamp: 1800000000, block_height: 25, payment_id: "7", subaddress_index: 0 }], status: { status: "spendable" } }] }] as never);
+  const before = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { onkeydown: null } });
+  try {
+    const page = actionLogTx({ wallet: "receiver", index: hash }).renderBackend();
+    expect(page).toContain(hash);
+    expect(page).toContain("1.23 XMR");
+    expect(page).toContain("25");
+    expect(page).not.toContain("no send");
+    expect(page).not.toContain('id="txlog-rebroadcast"');
+    expect(logs).toEqual([]);
+  } finally { selected.mockRestore(); if (before) Object.defineProperty(globalThis, "document", before); else Reflect.deleteProperty(globalThis, "document"); }
+});
+
+test("pressing the same transaction link twice closes its tab", async () => {
+  const { openActionLogTx } = await import("../wallet/actionlog/open");
+  await openActionLogTx("wallet-b", "a".repeat(64));
+  expect(tabs).toHaveLength(1);
+  await openActionLogTx("wallet-b", "a".repeat(64));
+  expect(tabs).toHaveLength(0);
+  await openActionLogTx("wallet-b", 1);
+  await openActionLogTx("wallet-b", 2);
+  expect(tabs).toHaveLength(1);
+  expect(tabs[0]?.url).toContain("#/tx/wallet-b/2");
+});
+
+test("the transaction list keeps blockchain order when block times disagree", async () => {
+  const init = await import("../wallet/actionlog/init");
+  const { actionLogTx, actionLogList } = await import("../wallet/actionlog/page");
+  const transaction = (hash: string, height: number, time: number) => ({ tx_hash: hash, amount: 1000000000000n, outputs: [{ block_height: height, block_timestamp: time }], status: { status: "prepending" } });
+  const logs = [{ timestamp: 9999999, height: 999, inputs_index: [], payments: [], error: "timeout" }];
+  const selected = spyOn(init, "actionLogWallets").mockReturnValue([{ primary_address: "ordered", cache: { outputs: {}, tx_logs: logs }, tx_logs: logs, transactions: [transaction("older-receipt", 10, 9000), transaction("newer-receipt", 30, 1000)] }] as never);
+  const original = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { onkeydown: null, getElementById: () => null } });
+  try {
+    actionLogTx({ wallet: "ordered", index: "older-receipt" });
+    const page = actionLogList().renderBackend();
+    expect(page).toContain("newer-receipt");
+    expect(page).toContain("older-receipt");
+    expect(page.indexOf("txlog-ordered-0")).toBeLessThan(page.indexOf("newer-receipt"));
+    expect(page.indexOf("newer-receipt")).toBeLessThan(page.indexOf("older-receipt"));
+    expect(logs).toHaveLength(1);
+  } finally { selected.mockRestore(); if (original) Object.defineProperty(globalThis, "document", original); else Reflect.deleteProperty(globalThis, "document"); }
+});
+
+
+test("the transaction list keeps History pending and mined order when failed sends are added", async () => {
+  const init = await import("../wallet/actionlog/init");
+  const route = await import("../wallet/sidebar/segments/walletRoute");
+  const { historyPlate } = await import("../wallet/sidebar/segments/history");
+  const { actionLogTx, actionLogList } = await import("../wallet/actionlog/page");
+  const logs = [
+    { timestamp: 37000, height: 999, inputs_index: ["1"], payments: [], error: "timeout", signed_tx: "failed" },
+    { timestamp: 10000, height: 20, inputs_index: ["1"], payments: [], broadcast_accepted: true, signed_tx: "self" },
+    { timestamp: 20000, height: 20, inputs_index: ["2"], payments: [], broadcast_accepted: true, signed_tx: "sent" },
+    { timestamp: 1, height: 0, inputs_index: ["3"], payments: [], broadcast_accepted: true, signed_tx: "pending" },
+  ];
+  const selfInput = { spent_block_height: 40, spent_block_timestamp: 40, spent_in_tx_hash: "self-hash" };
+  const sentInput = { spent_block_height: 35, spent_block_timestamp: 35, spent_in_tx_hash: "sent-hash" };
+  const transactions = [
+    { tx_hash: "sent-hash", amount: -1n, inputs: [sentInput], outputs: [], status: { status: "pending", unlock_height: 45 }, txlog: { ...logs[2] } },
+    { tx_hash: "self-hash", amount: -1n, inputs: [selfInput], outputs: [{ block_height: 40, block_timestamp: 40 }], status: { status: "pending" }, txlog: { ...logs[1] } },
+    { tx_hash: "new-receipt", amount: 1n, inputs: [], outputs: [{ block_height: 45, block_timestamp: 45 }], status: { status: "spendable" } },
+  ];
+  const wallet = { primary_address: "ordered", cache: { outputs: { "1": selfInput, "2": sentInput }, tx_logs: logs }, tx_logs: logs, transactions,
+    prepending_txs: [{ txlog: logs[3], amount: -1n, inputs: [{ index_on_blockchain: 3 }] }] };
+  const selected = spyOn(init, "actionLogWallets").mockReturnValue([wallet] as never);
+  const historyWallet = spyOn(route, "currentlySelectedWallet").mockReturnValue(wallet as never);
+  const original = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { onkeydown: null, getElementById: () => null } });
+  try {
+    const history = [...historyPlate().renderBackend().matchAll(/class="details" id="([^"]+)"/g)].map((match) => match[1]);
+    expect(history).toEqual(["inputId0-3", "new-receipt", "self-hash", "sent-hash"]);
+    actionLogTx({ wallet: "ordered", index: "new-receipt" });
+    const ids = [...actionLogList().renderBackend().matchAll(/id="((?:transaction|txlog)-ordered-[^"]+)"/g)].map((match) => match[1]);
+    expect(ids).toEqual([
+      "txlog-ordered-3", "transaction-ordered-new-receipt", "txlog-ordered-1",
+      "txlog-ordered-0", "txlog-ordered-2",
+    ]);
+  } finally {
+    selected.mockRestore(); historyWallet.mockRestore();
+    if (original) Object.defineProperty(globalThis, "document", original); else Reflect.deleteProperty(globalThis, "document");
+  }
+});
