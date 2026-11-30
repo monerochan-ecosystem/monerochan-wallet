@@ -847,5 +847,6 @@ export function actionLogDetail(params: { invocationId: string }) {
 }
 
 export function actionLogTx(params: { wallet: string; index: string }) {
+  logTab = "txlog";
   return txlogPage(params.wallet, params.index);
 }

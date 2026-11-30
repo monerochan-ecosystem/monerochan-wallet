@@ -170,6 +170,7 @@ try {
   }
   const callSelector = `#row-${invocationId}`;
   await click(logId, "#log-home");
+  await click(logId, "#log-tab-history");
   await wait("wallet options", () => evaluate(logId, `document.getElementById("log-wallet")?.options.length ?? 0`), (length) => length >= 3);
   check("dropdown default is the selected wallet", await evaluate(logId, `document.getElementById("log-wallet").value`) === primary.address);
   const labels: string[] = await evaluate(logId, `[...document.getElementById("log-wallet").options].map(option => option.text)`);
@@ -205,6 +206,7 @@ try {
   await click(panelId, `#log-pre-${inputId}`);
   await activate(logId);
   await click(logId, "#log-home");
+  await click(logId, "#log-tab-history");
   check("filter survives a tool-call visit", await evaluate(logId, `document.getElementById("log-wallet").value`) === other.address);
   await send("Target.closeTarget", { targetId: logId });
   await activate(panelId);

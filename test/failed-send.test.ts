@@ -261,3 +261,32 @@ test("the TxLog detail explains a fetch failure and keeps the saved transaction 
     else Reflect.deleteProperty(globalThis, "document");
   }
 });
+
+
+test("sending a self spend clears its mode before the node reply", async () => {
+  const route = await import("../wallet/sidebar/segments/walletRoute");
+  const cc = await import("../wallet/sidebar/segments/coincontrol");
+  const current = cache();
+  current.tx_logs[0].inputs_unlocked = true;
+  current.outputs["7"] = { index_on_blockchain: 7, amount: 2_000_000_000_000n };
+  const wallet = { primary_address: "wallet", cache: current, spendableInputs: () => [current.outputs["7"]], getFeeEstimate: async () => ({ fees: [1] }) };
+  const select = spyOn(route, "currentlySelectedWallet").mockReturnValue(wallet as any);
+  const connect = spyOn(route, "connectedToNode").mockReturnValue(true);
+  const parse = spyOn(walletApi, "parseAddress").mockResolvedValue({ address: "wallet" } as any);
+  const before = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const reply = Promise.withResolvers<void>();
+  let request: unknown;
+  Object.defineProperty(globalThis, "window", { configurable: true, value: { unlocked: true, wallets: { sweepSignSend: (p: unknown) => { request = p; return reply.promise; } } } });
+  try {
+    expect(cc.prepareSelfSpend(wallet as any, 0)).toBe(true);
+    await Promise.resolve(); await Promise.resolve();
+    const sending = cc.submitCoinControl(() => {}, async () => {}, null);
+    expect(request).toEqual({ primary_address: "wallet", address: "wallet", input_indexes: ["7"] });
+    expect(cc.selfSpendIsOn()).toBe(false);
+    expect(cc.coinControlIsOn()).toBe(false);
+    reply.resolve(); await sending;
+  } finally {
+    reply.resolve(); cc.forceStandardMode(); select.mockRestore(); connect.mockRestore(); parse.mockRestore();
+    if (before) Object.defineProperty(globalThis, "window", before); else Reflect.deleteProperty(globalThis, "window");
+  }
+});

@@ -280,9 +280,11 @@ export async function submitCoinControl(
     address: row.address.trim(),
     amount: (row.amountAtomic ?? 0n).toString(),
   }));
+  const selfSpend = selfSpendIsOn();
   markSent();
   // drop the form before the wallet waits on the node.
-  resetCoinControl();
+  resetCoinControl(wallet_to_send_from_pa);
+  if (selfSpend) coinControlMode = false;
   if (openSpendId) await dismissSpend(openSpendId);
   if (sweep) {
     await window.wallets?.sweepSignSend({
