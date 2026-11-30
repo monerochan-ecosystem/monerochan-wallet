@@ -136,17 +136,17 @@ function txDetails(tx: FoundTransaction) {
     </div>
     ${sub_snippet} ${miner_snippet} ${pending_snippet} ${confirmed_snippet}
     ${eta_snippet} ${coin_snippet}
-    ${txLogLink(tx.txlog)}
+    ${txLogLink(tx.txlog, tx.tx_hash)}
     ${invocationLink(tx.txlog?.invocationId, `log-${tx.tx_hash}`)}
   </div>`;
 }
 
-function txLogLink(txlog: FoundTransaction["txlog"]) {
+function txLogLink(txlog: FoundTransaction["txlog"], hash?: string) {
   const wallet = currentlySelectedWallet();
   const index = txlog ? wallet?.tx_logs.findIndex((row) => row === txlog ||
     (row.timestamp === txlog.timestamp && row.signed_tx === txlog.signed_tx)) ?? -1 : -1;
-  if (!wallet || index < 0) return "";
-  return html`<div class="tx-detail"><div>log:</div><div style="cursor: pointer; text-decoration: underline;" onclick=${() => openActionLogTx(wallet.primary_address, index)}>txlog</div></div>`;
+  if (!wallet || (index < 0 && !hash)) return "";
+  return html`<div class="tx-detail"><div>log:</div><div style="cursor: pointer; text-decoration: underline;" onclick=${() => openActionLogTx(wallet.primary_address, index < 0 ? hash! : index)}>txlog</div></div>`;
 }
 
 function invocationLink(invocationId: string | undefined, domId: string) {

@@ -22,12 +22,16 @@ export async function toggleActionLogPage(wallet?: string) {
   await browser.tabs.create({ url: actionLogPageUrl(undefined, wallet) });
 }
 
-async function openActionLogRoute(hash: string, wallet?: string) {
+async function openActionLogRoute(hash: string, wallet?: string, toggle = false) {
   const open = await actionLogTabs();
   const tab = open[0];
   const url = new URL(tab?.url ?? actionLogPageUrl(undefined, wallet));
   url.hash = hash;
   if (tab?.id != null) {
+    if (toggle && url.href === tab.url) {
+      await browser.tabs.remove([tab.id]);
+      return;
+    }
     // Change only the route. Keep the open page and its in-memory filter.
     await browser.tabs.update(tab.id, {
       ...(url.href !== tab.url ? { url: url.href } : {}),
@@ -42,6 +46,6 @@ export function openActionLogPage(invocationId?: string, wallet?: string) {
   return openActionLogRoute(invocationId ? `/invo/${invocationId}` : "/", wallet);
 }
 
-export function openActionLogTx(wallet: string, index: number) {
-  return openActionLogRoute(`/tx/${wallet}/${index}`, wallet);
+export function openActionLogTx(wallet: string, index: number | string) {
+  return openActionLogRoute(`/tx/${wallet}/${index}`, wallet, true);
 }
