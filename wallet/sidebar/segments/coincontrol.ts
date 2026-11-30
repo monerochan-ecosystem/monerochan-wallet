@@ -84,6 +84,7 @@ export function selfSpendIsOn() {
 }
 
 export function prepareSelfSpend(wallet: ScanCacheOpened, index: number): boolean {
+  resetCoinControl(wallet.primary_address);
   const inputs = selfSpendInputs(wallet.cache, index);
   if (!inputs.length) return false;
   const row = freshOutputRow();
@@ -108,14 +109,15 @@ export function takeReleasedDraft(): StandardDraft | null {
   return draft;
 }
 
-export function resetCoinControl() {
+export function resetCoinControl(primaryAddress?: string) {
   checkedInputIds.clear();
-  cc().sweep = false;
-  cc().fee = null;
-  delete cc().selfSpendInputs;
-  delete cc().release;
+  const state = cc(primaryAddress);
+  state.sweep = false;
+  state.fee = null;
+  delete state.selfSpendInputs;
+  delete state.release;
   selectInputOpen = false;
-  cc().rows = [];
+  state.rows = [];
 }
 
 let onSpendDismiss: ((invocationId: string) => Promise<void>) | null = null;

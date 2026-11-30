@@ -92,10 +92,7 @@ export async function initWallets() {
     onConnectionStatusChange: (status) => {
       setConnectionStatus(status);
     },
-    onActionLogChange: () => {
-      const last = newestOpen();
-      if (last) syncUiToOpen(last);
-    },
+    onActionLogChange: initToolInvocation,
   });
   setConnectionStatus(
     window.wallets?.connectionStatusOpened?.connectionStatus ?? null,
@@ -108,19 +105,20 @@ export async function initSidebar() {
     return;
   }
   await initWallets();
-  const params = new URLSearchParams(window.location.search);
-  const txLogIndex = params.get("self-spend");
-  if (txLogIndex && /^\d+$/.test(txLogIndex)) {
-    const wallet = allWallets().find((wallet) => wallet.primary_address === params.get("wallet"));
-    if (wallet?.wallet_route) {
-      const prepared = prepareSelfSpend(wallet, Number(txLogIndex));
-      if (!prepared) setSendError(wallet.primary_address, "self spend inputs unavailable");
-      window.activeWalletPlate = lowerButtonIds.send;
-      router.navigate(wallet.wallet_route);
-      return;
-    }
-  }
   router.navigate(await selectedWalletRouteStore.restore(allWallets()));
+  window.wallets!.actionLogOpened.watchSidebarMetadata((metadata) => {
+    const draft = metadata.self_spend;
+    if (!draft || typeof draft !== "object") return;
+    const { wallet: address, index } = draft as Record<string, unknown>;
+    if (typeof address !== "string" || typeof index !== "number" || !Number.isSafeInteger(index) || index < 0) return;
+    const wallet = allWallets().find((wallet) => wallet.primary_address === address);
+    if (!wallet?.wallet_route) return;
+    if (!prepareSelfSpend(wallet, index)) {
+      setSendError(wallet.primary_address, "self spend inputs unavailable");
+    }
+    window.activeWalletPlate = lowerButtonIds.send;
+    router.navigate(wallet.wallet_route);
+  }).catch(console.error);
 }
 
 export async function setupFinishedYet() {

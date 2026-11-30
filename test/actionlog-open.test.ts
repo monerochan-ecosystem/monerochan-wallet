@@ -1,4 +1,5 @@
-import { afterAll, beforeAll, beforeEach, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, expect, mock, spyOn, test } from "bun:test";
+import { isMiniHtml, type MiniHtmlString } from "@spirobel/mininext";
 import {
   actionLogPageUrl,
   openActionLogPage,
@@ -77,14 +78,35 @@ test("opening a txlog detail uses its wallet and transaction index", async () =>
   expect(updated).toEqual([`${base}?wallet=wallet-b#/tx/wallet-a/4`]);
 });
 
-test("self spend opens a wallet draft linked to the exact TxLog row", async () => {
-  const { openSelfSpend } = await import("../wallet/actionlog/open");
-  await openSelfSpend("wallet-b", 0);
-  const url = new URL(opened[0]!);
-  expect(url.pathname).toBe("/sidebar.html");
-  expect(url.searchParams.get("wallet")).toBe("wallet-b");
-  expect(url.searchParams.get("self-spend")).toBe("0");
-  expect(updated).toEqual([]);
+test("the Self Spend button opens the SDK sidebar for its TxLog row", async () => {
+  const init = await import("../wallet/actionlog/init");
+  const { actionLogTx } = await import("../wallet/actionlog/page");
+  const wallet = "wallet-b";
+  const tx_logs = [{ inputs_index: ["7"], error: "timeout", timestamp: 1, last_broadcast_at: 1 }];
+  const cache = { outputs: { "7": {} }, pending_spent_utxos: { "7": 0 }, tx_logs };
+  const openSidebar = mock(async () => {});
+  const openedWallets = { actionLogOpened: { openSidebar }, wallets: [
+    { primary_address: wallet, wallet_route: "main/no_domain/single/0", cache, tx_logs },
+  ] } as unknown as NonNullable<ReturnType<typeof init.actionLogWalletsOpened>>;
+  const rows = spyOn(init, "actionLogWallets").mockReturnValue(openedWallets.wallets);
+  const openedState = spyOn(init, "actionLogWalletsOpened").mockReturnValue(openedWallets);
+  const documentBefore = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { onkeydown: null } });
+  try {
+    const child = (view: MiniHtmlString, id: string) => view.values.filter(isMiniHtml)
+      .find((value) => value.stringLiterals.some((text) => text.includes('id="' + id + '"')))!;
+    const button = child(child(actionLogTx({ wallet, index: "0" }), "txlog-actions"), "txlog-self-spend");
+    const click = button.values[button.stringLiterals.findIndex((text) => text.endsWith("onclick="))];
+    if (typeof click !== "function") throw new Error("missing Self Spend click handler");
+    Reflect.apply(click, undefined, []);
+    expect(openSidebar).toHaveBeenCalledWith({ metadata: { self_spend: { wallet, index: 0 } } });
+    expect(opened).toEqual([]);
+  } finally {
+    rows.mockRestore();
+    openedState.mockRestore();
+    if (documentBefore) Object.defineProperty(globalThis, "document", documentBefore);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
 });
 
 test("visiting the current route does not reload the open page", async () => {

@@ -60,6 +60,71 @@ test("input recovery follows the current reservation and keeps a link after rele
   expect(failure.inputRecovery(current, "7")).toBeUndefined();
 });
 
+function recoveryCache() {
+  const failed: walletApi.TxLog = {
+    inputs_index: ["7", "8"], payments: [{ address: "merchant", amount: "3" }],
+    node_url: "", height: 10, timestamp: now, last_broadcast_at: now,
+    error: "timeout", signed_tx: "original", inputs_unlocked: true,
+  };
+  const sweep: walletApi.TxLog = {
+    ...failed, inputs_index: ["8", "7"], signed_tx: "different",
+    payments: [{ address: "wallet", amount: "0" }],
+    error: undefined, inputs_unlocked: false, broadcast_accepted: true,
+  };
+  const current: walletApi.ScanCache = {
+    outputs: {}, own_key_images: {}, scanned_ranges: [], daemon_height: 10,
+    primary_address: "wallet",
+    subaddresses: [{ address: "wallet-subaddress", minor: 1, created_at_height: 0, created_at_timestamp: now }],
+    tx_logs: [failed, sweep],
+  };
+  return { current, failed, sweep };
+}
+
+test("an accepted self spend links to one released failed row with the same inputs", () => {
+  const { current, failed, sweep } = recoveryCache();
+  const links = failure.selfSpendLinks(current);
+  expect(links.get(0)).toEqual({ selfSpend: 1 });
+  expect(links.get(1)).toEqual({ original: 0 });
+  expect(walletApi.txFailed(failed)).toBe(true);
+
+  current.tx_logs = [failed, { ...sweep, payments: [{ address: "wallet-subaddress", amount: "0" }] }];
+  expect(failure.selfSpendLinks(current).get(0)).toEqual({ selfSpend: 1 });
+  for (const other of [
+    { ...sweep, broadcast_accepted: false },
+    { ...sweep, inputs_index: ["7"] },
+    { ...sweep, payments: [{ address: "different-wallet", amount: "0" }] },
+    { ...sweep, payments: [{ address: "wallet", amount: "1" }] },
+    { ...sweep, signed_tx: failed.signed_tx },
+  ]) {
+    current.tx_logs = [failed, other];
+    expect(failure.selfSpendLinks(current).size).toBe(0);
+  }
+
+  current.tx_logs = [{ ...failed, inputs_unlocked: false }, sweep];
+  expect(failure.selfSpendLinks(current).size).toBe(0);
+  current.tx_logs = [failed, { ...failed, signed_tx: "another failed send" }, sweep];
+  expect(failure.selfSpendLinks(current).size).toBe(0);
+  current.tx_logs = [sweep];
+  expect(failure.selfSpendLinks(current).size).toBe(0);
+});
+
+test("an accepted self spend links to a build failure that released inputs automatically", () => {
+  const { current, failed, sweep } = recoveryCache();
+  const original = { ...failed, last_broadcast_at: null, error: "Error: test build failure" };
+  delete original.inputs_unlocked;
+  delete original.signed_tx;
+  current.tx_logs = [original];
+  current.outputs["7"] = {} as walletApi.Output;
+  current.outputs["8"] = {} as walletApi.Output;
+  current.pending_spent_utxos = {};
+
+  expect(failure.selfSpendInputs(current, 0)).toEqual(["7", "8"]);
+  current.tx_logs.push(sweep);
+  const links = failure.selfSpendLinks(current);
+  expect(links.get(0)).toEqual({ selfSpend: 1 });
+  expect(links.get(1)).toEqual({ original: 0 });
+});
+
 test("self spend prepares the whole input set or refuses the draft", () => {
   const current = cache();
   current.outputs["8"] = {};
@@ -103,6 +168,16 @@ test("self spend waits for release and sweeps only the original inputs to the wa
     await submitCoinControl(() => {}, async () => {}, null);
     expect(sweep).not.toHaveBeenCalled();
     current.tx_logs[0].inputs_unlocked = true;
+    expect(coinControlSendReady(false)).toBe(true);
+    current.tx_logs.push({ inputs_index: ["8"], error: "timeout", signed_tx: "second", last_broadcast_at: now });
+    current.outputs["8"].spent_in_tx_hash = "mined";
+    expect(prepareSelfSpend(wallet, 1)).toBe(false);
+    expect(coinControlSendReady(false)).toBe(false);
+    await submitCoinControl(() => {}, async () => {}, null);
+    expect(sweep).not.toHaveBeenCalled();
+
+    expect(prepareSelfSpend(wallet, 0)).toBe(true);
+    await Bun.sleep(0);
     expect(coinControlSendReady(false)).toBe(true);
     await submitCoinControl(() => {}, async () => {}, null);
     expect(sweep).toHaveBeenCalledTimes(1);
@@ -151,4 +226,38 @@ test("send status follows the saved broadcast attempt and either node's acceptan
   expect(failure.sendStatus({ last_broadcast_at: null })).toEqual({ message: "preparing transaction", style: "neutral" });
   expect(failure.sendStatus({ last_broadcast_at: now })).toEqual({ message: "awaiting node reply", style: "neutral" });
   expect(failure.sendStatus({ broadcast_accepted: true, error: "timeout" })).toEqual({ message: "successfully sent transaction", style: "success" });
+});
+
+
+test("the TxLog detail explains a fetch failure and keeps the saved transaction facts", async () => {
+  const init = await import("../wallet/actionlog/init");
+  const { actionLogTx } = await import("../wallet/actionlog/page");
+  const current = recoveryCache().current;
+  const rows = spyOn(init, "actionLogWallets").mockReturnValue([
+    { primary_address: "wallet", cache: current, tx_logs: current.tx_logs },
+  ] as unknown as ReturnType<typeof init.actionLogWallets>);
+  const opened = spyOn(init, "actionLogWalletsOpened").mockReturnValue(null);
+  const documentBefore = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { onkeydown: null } });
+  try {
+    for (const fields of [
+      { error: "TypeError: Failed to fetch" },
+      { error: undefined, sendResult: { status: "Failed", reason: "Failed to fetch" } },
+      { error: "TypeError: Failed to fetch", broadcast_accepted: true },
+    ]) {
+      current.tx_logs = [{ ...recoveryCache().failed, ...fields } as walletApi.TxLog];
+      const before = structuredClone(current);
+      rows.mockReturnValue([{ primary_address: "wallet", cache: current, tx_logs: current.tx_logs }] as unknown as ReturnType<typeof init.actionLogWallets>);
+      const view = actionLogTx({ wallet: "wallet", index: "0" }).renderBackend();
+      expect(view).toContain("The node did not reply. The transaction may still have been sent.");
+      expect(view).not.toContain("Failed to fetch");
+      expect(view).toContain(fields.broadcast_accepted ? "accepted for broadcast" : "failed");
+      expect(current).toEqual(before);
+    }
+  } finally {
+    rows.mockRestore();
+    opened.mockRestore();
+    if (documentBefore) Object.defineProperty(globalThis, "document", documentBefore);
+    else Reflect.deleteProperty(globalThis, "document");
+  }
 });

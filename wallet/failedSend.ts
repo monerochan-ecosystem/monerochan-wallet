@@ -1,4 +1,4 @@
-import { canReleaseInputs, isInputLocked, txFailed, type InvocationState, type ScanCache, type TxLog } from "@spirobel/monero-wallet-api/unpacked";
+import { canReleaseInputs, isInputLocked, isSelfSpent, txFailed, txLogHoldsFunds, type InvocationState, type ScanCache, type TxLog } from "@spirobel/monero-wallet-api/unpacked";
 
 export const doubleSpendWarning = "A failed reply does not prove that a transaction was rejected. A new spend of the same input uses the same key image. An observer who sees both transactions can compare their rings. Different decoys can narrow or identify the real input. Your own node removes a remote RPC observer, but does not remove this risk if both transactions reach peers.";
 
@@ -60,6 +60,32 @@ export function selfSpendInputs(cache: ScanCache, index: number): string[] {
     return output && !output.spent_in_tx_hash && typeof output.burned !== "number" &&
       (cache.pending_spent_utxos?.[id] === index || !isInputLocked(cache, id));
   }) ? inputs : [];
+}
+
+export function selfSpendLinks(cache: ScanCache) {
+  const logs = cache.tx_logs ?? [];
+  const released = new Map<string, number | null>();
+  const links = new Map<number, { original?: number; selfSpend?: number }>();
+  for (const [index, log] of logs.entries()) {
+    if (!log?.inputs_index?.length) continue;
+    const inputs = JSON.stringify(log.inputs_index.toSorted());
+    if (txFailed(log)) {
+      if (!txLogHoldsFunds(log)) released.set(inputs, released.has(inputs) ? null : index);
+      continue;
+    }
+    if (!log.signed_tx || (!log.broadcast_accepted && log.sendResult?.status !== "OK")) continue;
+    const original = released.get(inputs);
+    released.delete(inputs);
+    if (original == null) continue;
+    const payment = log.payments?.[0];
+    // the SDK records a sweep with one destination and a zero amount marker
+    if (log.payments?.length === 1 && payment && String(payment.amount) === "0" &&
+      isSelfSpent(payment.address, cache) && log.signed_tx !== logs[original]?.signed_tx) {
+      links.set(original, { selfSpend: index });
+      links.set(index, { original });
+    }
+  }
+  return links;
 }
 
 export function handoverRetryHint(

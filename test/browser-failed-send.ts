@@ -195,7 +195,7 @@ try {
   await Bun.write(`${directory}/cache-writes.json`, JSON.stringify(writes, null, 2));
   if (writes.some((row) => row.type !== "worker" && row.cacheWrites.length)) throw Error("cache written outside a coordinator worker");
   const active = writes.filter((row) => row.cacheWrites.length);
-  if (active.length !== 1 || active[0].cacheWrites.some((write: any) => !write.stack.includes("coordinatorMainMultithreaded"))) throw Error("cache write ownership was not verified");
+  if (active.length !== 1 || active[0]!.cacheWrites.some((write: any) => !write.stack.includes("coordinatorMainMultithreaded"))) throw Error("cache write ownership was not verified");
   await Bun.write(`${directory}/results.json`, JSON.stringify({ timestamp: new Date().toISOString(), results, posts, payerRequests: submitted.length }, null, 2));
   console.log("PASS timeout, both modes, same-byte rebroadcast, unlock, plain errors, collapse, merchant acceptance, legacy backend", directory);
 } catch (error) {
