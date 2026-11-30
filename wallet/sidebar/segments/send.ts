@@ -195,7 +195,8 @@ let lastTxLogMessage = "";
 let lastTxLogMessageClass = "";
 function clearSendForm(invocationId?: string | null, key = routeKey()) {
   if (invocationId) ignoredSpendId = invocationId;
-  resetCoinControl();
+  if (selfSpendIsOn()) forceStandardMode();
+  else resetCoinControl(key);
   const row = draft(key);
   row.amount = "";
   row.amountAtomic = null;

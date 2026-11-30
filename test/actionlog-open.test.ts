@@ -91,7 +91,7 @@ test("the Self Spend button opens the SDK sidebar for its TxLog row", async () =
   const rows = spyOn(init, "actionLogWallets").mockReturnValue(openedWallets.wallets);
   const openedState = spyOn(init, "actionLogWalletsOpened").mockReturnValue(openedWallets);
   const documentBefore = Object.getOwnPropertyDescriptor(globalThis, "document");
-  Object.defineProperty(globalThis, "document", { configurable: true, value: { onkeydown: null } });
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { onkeydown: null, getElementById: () => null } });
   try {
     const child = (view: MiniHtmlString, id: string) => view.values.filter(isMiniHtml)
       .find((value) => value.stringLiterals.some((text) => text.includes('id="' + id + '"')))!;
@@ -127,4 +127,37 @@ test("closing and reopening the log uses the wallet selected at the new open", a
   expect(tabs).toEqual([]);
   await toggleActionLogPage("wallet-b");
   expect(new URL(opened[1]!).searchParams.get("wallet")).toBe("wallet-b");
+});
+
+
+test("history details link a manual send to its TxLog", async () => {
+  const route = await import("../wallet/sidebar/segments/walletRoute");
+  const { historyPlate } = await import("../wallet/sidebar/segments/history");
+  const row = { timestamp: 1, inputs_index: [], payments: [] };
+  const selected = spyOn(route, "currentlySelectedWallet").mockReturnValue({ primary_address: "wallet-b", tx_logs: [row], prepending_txs: [], transactions: [{ tx_hash: "hash", amount: -1n, outputs: [], status: { status: "spendable" }, txlog: { ...row } }] } as any);
+  const before = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
+  try {
+    const visit = (view: MiniHtmlString): MiniHtmlString | undefined => {
+      if (view.stringLiterals.some((text) => text.includes('class="details"'))) return view;
+      for (const value of (view.values as unknown[]).flat(Infinity)) if (isMiniHtml(value)) { const found = visit(value); if (found) return found; }
+    };
+    const details = visit(historyPlate())!;
+    const click = details.values[details.stringLiterals.findIndex((text) => text.endsWith("onclick="))];
+    if (typeof click !== "function") throw Error("missing history details handler");
+    (click as () => void)();
+    expect(historyPlate().renderBackend()).toContain("txlog");
+  } finally { selected.mockRestore(); if (before) Object.defineProperty(globalThis, "window", before); else Reflect.deleteProperty(globalThis, "window"); }
+});
+
+test("returning from a manual TxLog detail shows the transaction list", async () => {
+  const init = await import("../wallet/actionlog/init");
+  const { actionLogTx, actionLogList } = await import("../wallet/actionlog/page");
+  const rows = spyOn(init, "actionLogWallets").mockReturnValue([{ primary_address: "payer", cache: { outputs: {}, tx_logs: [] }, tx_logs: [{ timestamp: 1, inputs_index: [], payments: [] }] }] as never);
+  const doc = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { onkeydown: null, getElementById: () => null } });
+  try {
+    actionLogTx({ wallet: "payer", index: "0" });
+    expect(actionLogList().renderBackend()).toContain('id="txlog-payer-0"');
+  } finally { rows.mockRestore(); if (doc) Object.defineProperty(globalThis, "document", doc); else Reflect.deleteProperty(globalThis, "document"); }
 });
