@@ -212,6 +212,12 @@ const styles = html`<style>
   .log-row:hover {
     border-color: rgba(255, 255, 255, 0.45);
   }
+  .log-block-height {
+    text-align: right;
+    font-size: 12px;
+    font-weight: 700;
+    color: white;
+  }
   .log-meta {
     color: rgba(255, 255, 255, 0.55);
     font-size: 12px;
@@ -408,6 +414,12 @@ function txEtaLine(row: TxLogRow) {
 }
 
 function txlogItem(row: TransactionRow) {
+  const sendLog = "log" in row ? row.log : undefined;
+  const transaction = "transaction" in row ? row.transaction : actionLogWallets()
+    .find((wallet) => wallet.primary_address === row.wallet)?.transactions.find((tx) => sendLog && tx.txlog &&
+      tx.txlog.timestamp === sendLog.timestamp && tx.txlog.signed_tx === sendLog.signed_tx);
+  const blockHeight = transaction?.outputs[0]?.block_height ?? (transaction ? minedSpendHeight(transaction.inputs, transaction.tx_hash) : undefined) ?? sendLog?.height;
+  const blockNumber = blockHeight === undefined ? "" : html`<div class="log-block-height">${blockHeight}</div>`;
   if ("transaction" in row) {
     const tx = row.transaction;
     const output = tx.outputs[0];
@@ -415,9 +427,9 @@ function txlogItem(row: TransactionRow) {
       <div class="log-status">${tx.amount > 0n ? "received" : "sent"}</div>
       <div>${formatTime((output?.block_timestamp ?? 0) * 1000)}</div>
       <div>${convertBigIntAmount(tx.amount)} XMR</div>
-      <div class="log-meta">block: ${output?.block_height ?? ""}</div>
       <div class="log-address">${tx.tx_hash}</div>
       <div class="log-address">wallet: ${row.wallet.slice(0, 12)}…</div>
+      ${blockNumber}
     </div>`;
   }
   const log = row.log;
@@ -451,6 +463,7 @@ function txlogItem(row: TransactionRow) {
           tool call
         </div>`
       : ""}
+    ${blockNumber}
   </div>`;
 }
 

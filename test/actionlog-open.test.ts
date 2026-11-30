@@ -153,12 +153,14 @@ test("history details link a manual send to its TxLog", async () => {
 test("returning from a manual TxLog detail shows the transaction list", async () => {
   const init = await import("../wallet/actionlog/init");
   const { actionLogTx, actionLogList } = await import("../wallet/actionlog/page");
-  const rows = spyOn(init, "actionLogWallets").mockReturnValue([{ primary_address: "payer", cache: { outputs: {}, tx_logs: [] }, tx_logs: [{ timestamp: 1, inputs_index: [], payments: [] }] }] as never);
+  const rows = spyOn(init, "actionLogWallets").mockReturnValue([{ primary_address: "payer", cache: { outputs: {}, tx_logs: [] }, transactions: [], tx_logs: [{ timestamp: 1, inputs_index: [], payments: [] }] }] as never);
   const doc = Object.getOwnPropertyDescriptor(globalThis, "document");
   Object.defineProperty(globalThis, "document", { configurable: true, value: { onkeydown: null, getElementById: () => null } });
   try {
     actionLogTx({ wallet: "payer", index: "0" });
-    expect(actionLogList().renderBackend()).toContain('id="txlog-payer-0"');
+    const page = actionLogList().renderBackend();
+    expect(page).toContain('id="txlog-payer-0"');
+    expect(page).not.toContain('class="log-block-height"');
   } finally { rows.mockRestore(); if (doc) Object.defineProperty(globalThis, "document", doc); else Reflect.deleteProperty(globalThis, "document"); }
 });
 
@@ -241,7 +243,9 @@ test("the transaction list keeps History pending and mined order when failed sen
     const history = [...historyPlate().renderBackend().matchAll(/class="details" id="([^"]+)"/g)].map((match) => match[1]);
     expect(history).toEqual(["inputId0-3", "new-receipt", "self-hash", "sent-hash"]);
     actionLogTx({ wallet: "ordered", index: "new-receipt" });
-    const ids = [...actionLogList().renderBackend().matchAll(/id="((?:transaction|txlog)-ordered-[^"]+)"/g)].map((match) => match[1]);
+    const page = actionLogList().renderBackend();
+    const ids = [...page.matchAll(/id="((?:transaction|txlog)-ordered-[^"]+)"/g)].map((match) => match[1]);
+    expect([...page.matchAll(/class="log-block-height">(\d+)</g)].map((match) => match[1])).toEqual(["0", "45", "40", "999", "35"]);
     expect(ids).toEqual([
       "txlog-ordered-3", "transaction-ordered-new-receipt", "txlog-ordered-1",
       "txlog-ordered-0", "txlog-ordered-2",
