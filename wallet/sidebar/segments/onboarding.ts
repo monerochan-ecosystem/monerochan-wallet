@@ -175,26 +175,47 @@ function updateRecoverySeedphraseCB(event: Event) {
   }
 }
 
-async function importWalletFileCB() {
+export async function importWalletFileCB() {
   const input = document.createElement("input");
   input.type = "file";
   input.accept = ".json";
   input.addEventListener("change", async (e) => {
     const file = (e.target as HTMLInputElement).files?.[0];
     if (!file) return;
-    const text = await file.text();
-    const data = JSON.parse(text);
-    if (!data.files || !Array.isArray(data.files)) {
-      alert("Invalid wallet file format.");
+    let data: any;
+    try { data = JSON.parse(await file.text()); }
+    catch { alert("Invalid wallet file: not valid JSON."); return; }
+    if (!Array.isArray(data?.files) || !data.files.every((f: any) => f?.filename && typeof f.content === "string")) {
+      alert("Invalid wallet file: missing or corrupted files list.");
       return;
     }
-    for (const f of data.files) {
-      await atomicWrite(f.filename, f.content);
+    const settings = data.files.find((f: any) => f.filename === "ScanSettings.json");
+    if (settings) {
+      try {
+        const parsed = JSON.parse(settings.content);
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error();
+      } catch {
+        alert("Invalid wallet file: corrupted ScanSettings.json.");
+        return;
+      }
     }
-    await initWallets();
-    await window.wallets!.buildWallets();
-    navigateToFirstWallet();
-    location.reload();
+    if (data.actionlog !== undefined && (!Array.isArray(data.actionlog) || !data.actionlog.every((c: any) =>
+      c && typeof c.invocationId === "string" && typeof c.lastType === "string" && Array.isArray(c.events) &&
+      c.events.length > 0 && c.events.every((ev: any) => ev?.invocationId === c.invocationId && typeof ev.type === "string" && typeof ev.toolId === "string")))) {
+      alert("Invalid wallet file: corrupted action log.");
+      return;
+    }
+    try {
+      for (const f of data.files) await atomicWrite(f.filename, f.content);
+      await initWallets();
+      // an export of an older wallet has no action log.
+      await window.wallets!.actionLogOpened.restore(data.actionlog ?? []);
+      await window.wallets!.buildWallets();
+      navigateToFirstWallet();
+      location.reload();
+    } catch (err) {
+      alert(`Wallet import failed: ${err instanceof Error ? err.message : "unknown error"}`);
+    }
   });
   input.click();
 }
@@ -276,6 +297,30 @@ function onboardingTopMenu() {
 }
 let seedOffsetInputValue: string = "";
 
+export function encodePassphrase(passphrase: string): string {
+  const bytes = new TextEncoder().encode(passphrase);
+  let bin = "";
+  for (const b of bytes) bin += String.fromCharCode(b);
+  return btoa(bin);
+}
+
+export function decodePassphrase(encoded: string): string {
+  const bin = atob(encoded);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+export async function loadPassphrase(): Promise<string | undefined> {
+  if (Bun.env["PASSPHRASE_B64"] !== undefined) {
+    return decodePassphrase(Bun.env["PASSPHRASE_B64"]);
+  }
+  const legacy = Bun.env["PASSPHRASE"];
+  if (legacy === undefined) return undefined;
+  await writeEnvLineToDotEnvRefresh("PASSPHRASE_B64", encodePassphrase(legacy));
+  return legacy;
+}
+
 function updateSeedoffsetPassphraseCB(event: Event) {
   seedOffsetInputValue = (event.target as HTMLInputElement).value;
 }
@@ -328,12 +373,14 @@ function onboardingBottomMenu() {
 
 async function finishCB() {
   if (!finishPossible()) return;
-  await writeEnvLineToDotEnvRefresh("SEEDPHRASE", seedphrase.join(" "));
-  await writeEnvLineToDotEnvRefresh("PASSPHRASE", seedOffsetInputValue);
+  const trimmedSeedphrase = seedphrase.join(" ").trim();
+  const trimmedPassphrase = seedOffsetInputValue.trim();
+  await writeEnvLineToDotEnvRefresh("SEEDPHRASE", trimmedSeedphrase);
+  await writeEnvLineToDotEnvRefresh("PASSPHRASE_B64", encodePassphrase(trimmedPassphrase));
   const spendkeySecretSeed = getWalletSecret({
     route: WALLET_DEFAULT_ROUTE,
-    seedphrase: seedphrase.join(" "),
-    password: seedOffsetInputValue,
+    seedphrase: trimmedSeedphrase,
+    password: trimmedPassphrase,
     coin_name: "monero",
     key_type: "spend",
   });
@@ -344,7 +391,7 @@ async function finishCB() {
     wallet_route: walletRouteToString(WALLET_DEFAULT_ROUTE),
     logs: "off",
     // a new wallet starts on a public node. not the local default.
-    node_url: "https://node.monero.fail",
+    node_url: "https://node3.monerodevs.org:18089",
   });
   await initWallets();
   await window.wallets!.buildWallets();

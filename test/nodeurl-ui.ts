@@ -9,7 +9,7 @@ import { cdp, debugHttp, ensureSidePanel } from "./cdp";
 import { needsReorgReset, reloadWalletBackground, resetWallet, reviveSidebar, startNodeAndBrowser, useRegtestNodeBeforeRestart } from "./setup";
 
 const LOCAL = "http://127.0.0.1:18081";
-const REMOTE = "https://node.monero.fail";
+const REMOTE = "https://node3.monerodevs.org:18089";
 const ALTERNATE_LOCAL = "http://localhost:18081";
 
 let ws: WebSocket;
@@ -400,9 +400,9 @@ async function main(): Promise<void> {
     { name: "local without scheme", typed: "127.0.0.1:18081", want: LOCAL, success: true, timeout: 25000 },
     { name: "local https falls back", typed: "https://127.0.0.1:18081", want: LOCAL, success: true, timeout: 25000 },
     { name: "local http stays", typed: LOCAL, want: LOCAL, success: true, timeout: 25000 },
-    { name: "remote without scheme", typed: "node.monero.fail", want: REMOTE, success: true, timeout: 25000 },
+    { name: "remote without scheme", typed: "node3.monerodevs.org:18089", want: REMOTE, success: true, timeout: 25000 },
     { name: "remote https stays", typed: REMOTE, want: REMOTE, success: true, timeout: 25000 },
-    { name: "remote http becomes https", typed: "http://node.monero.fail", want: REMOTE, success: true, timeout: 25000 },
+    { name: "remote http works", typed: "http://node3.monerodevs.org:18089", want: "http://node3.monerodevs.org:18089", success: true, timeout: 25000 },
     { name: "invalid host is not rewritten", typed: "not-a-real-node.invalid", want: "not-a-real-node.invalid", success: false, timeout: 45000 },
   ];
 

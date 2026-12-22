@@ -9,7 +9,7 @@ import {
 } from "../wallet/sidebar/segments/nodeUrlSave";
 
 const LOCAL = "http://127.0.0.1:18081";
-const REMOTE = "https://node.monero.fail";
+const REMOTE = "https://node3.monerodevs.org:18089";
 
 function probe(works: Set<string>) {
   const tried: string[] = [];
@@ -29,14 +29,14 @@ test("candidates try the typed url, then https, then http", () => {
     "https://127.0.0.1:18081",
     "http://127.0.0.1:18081",
   ]);
-  expect(nodeUrlCandidates("node.monero.fail")).toEqual([
-    "node.monero.fail",
-    "https://node.monero.fail",
-    "http://node.monero.fail",
+  expect(nodeUrlCandidates("node3.monerodevs.org:18089")).toEqual([
+    "node3.monerodevs.org:18089",
+    "https://node3.monerodevs.org:18089",
+    "http://node3.monerodevs.org:18089",
   ]);
-  expect(nodeUrlCandidates("http://node.monero.fail")).toEqual([
-    "http://node.monero.fail",
-    "https://node.monero.fail",
+  expect(nodeUrlCandidates("http://node3.monerodevs.org:18089")).toEqual([
+    "http://node3.monerodevs.org:18089",
+    "https://node3.monerodevs.org:18089",
   ]);
   expect(nodeUrlCandidates("https://127.0.0.1:18081")).toEqual([
     "https://127.0.0.1:18081",
@@ -70,16 +70,16 @@ test("https on the local node falls back to http", async () => {
   expect(p.tried).toEqual(["https://127.0.0.1:18081", LOCAL]);
 });
 
-test("node.monero.fail without a scheme uses https", async () => {
+test("node3.monerodevs.org:18089 without a scheme uses https", async () => {
   const p = probe(new Set([REMOTE]));
-  expect(await chooseNodeUrl("node.monero.fail", p.run)).toBe(REMOTE);
-  expect(p.tried).toEqual(["node.monero.fail", REMOTE]);
+  expect(await chooseNodeUrl("node3.monerodevs.org:18089", p.run)).toBe(REMOTE);
+  expect(p.tried).toEqual(["node3.monerodevs.org:18089", REMOTE]);
 });
 
-test("http node.monero.fail is replaced when only https answers", async () => {
+test("http node3.monerodevs.org:18089 is replaced when only https answers", async () => {
   const p = probe(new Set([REMOTE]));
-  expect(await chooseNodeUrl("http://node.monero.fail", p.run)).toBe(REMOTE);
-  expect(p.tried).toEqual(["http://node.monero.fail", REMOTE]);
+  expect(await chooseNodeUrl("http://node3.monerodevs.org:18089", p.run)).toBe(REMOTE);
+  expect(p.tried).toEqual(["http://node3.monerodevs.org:18089", REMOTE]);
 });
 
 test("a valid url that does not answer is saved as typed", async () => {
