@@ -101,9 +101,12 @@ async function readFiles() {
   return files;
 }
 async function deleteAllfiles() {
-  for (const file of fileObjects) {
-    await Bun.file(file.filename).delete();
+  const filenames = await readDir("").catch(() => fileObjects.map((file) => file.filename));
+  for (const filename of filenames) {
+    await Bun.file(filename).delete();
   }
+  fileObjects = [];
+  lastFileRead = 0;
 }
 let wipeWalletValue = "";
 async function wipeWalletCallback(event: Event) {
@@ -112,24 +115,32 @@ async function wipeWalletCallback(event: Event) {
     // stop the background worker before the files go. the wipe goes on when the background does not answer.
     await window.wallets?.stopWorker?.().catch(() => {});
     await deleteAllfiles();
+    await window.wallets?.buildWallets?.().catch(() => {});
     router.navigate("/onboarding");
     location.reload();
   }
 }
-async function exportWallet() {
-  const download = (filename: string, text: string) =>
+export async function exportWallet() {
+  const files = await readFiles();
+  fileObjects = files;
+  const download = (filename: string, text: string) => {
+    const url = URL.createObjectURL(new Blob([text], { type: "application/json" }));
     Object.assign(document.createElement("a"), {
-      href: URL.createObjectURL(new Blob([text], { type: "text/plain" })),
+      href: url,
       download: filename,
     }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
 
   const backup = {
-    files: fileObjects.map((file) => {
+    files: files.map((file) => {
       return {
         filename: file.filename,
         content: file.content,
       };
     }),
+    // the action log is in IndexedDB, not in a file. each call with its events.
+    actionlog: window.wallets?.actionLogOpened.invocations(),
   };
   download("wallets.json", JSON.stringify(backup, null, 2));
 }

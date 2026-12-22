@@ -146,7 +146,7 @@ function txLogLink(txlog: FoundTransaction["txlog"], hash?: string) {
   const index = txlog ? wallet?.tx_logs.findIndex((row) => row === txlog ||
     (row.timestamp === txlog.timestamp && row.signed_tx === txlog.signed_tx)) ?? -1 : -1;
   if (!wallet || (index < 0 && !hash)) return "";
-  return html`<div class="tx-detail"><div>log:</div><div style="cursor: pointer; text-decoration: underline;" onclick=${() => openActionLogTx(wallet.primary_address, index < 0 ? hash! : index)}>txlog</div></div>`;
+  return html`<div class="tx-detail"><div>log:</div><div style="cursor: pointer; text-decoration: underline;" onclick=${() => openActionLogTx(wallet.primary_address, index < 0 ? hash! : index, true)}>txlog</div></div>`;
 }
 
 function invocationLink(invocationId: string | undefined, domId: string) {

@@ -138,8 +138,9 @@ function toggleCoinControlMode() {
   coinControlMode = !coinControlMode;
   if (coinControlMode) {
     // coin control replaces the tool plate. an open spend call is retired with it
-    const open =
-      window.wallets?.actionLogOpened?.getActiveByPermissions(["spend"])[0];
+    const open = window.wallets?.actionLogOpened
+      ?.getActiveByPermissions(["spend"])
+      .find((o) => o.lastType !== "accept" && o.lastType !== "execute_start");
     if (open && onSpendDismiss) void onSpendDismiss(open.invocationId);
     if (cc().rows.length === 0) {
       const row = freshOutputRow();
@@ -280,11 +281,10 @@ export async function submitCoinControl(
     address: row.address.trim(),
     amount: (row.amountAtomic ?? 0n).toString(),
   }));
-  const selfSpend = selfSpendIsOn();
   markSent();
   // drop the form before the wallet waits on the node.
-  resetCoinControl(wallet_to_send_from_pa);
-  if (selfSpend) coinControlMode = false;
+  if (selfSpendIsOn()) forceStandardMode();
+  else resetCoinControl(wallet_to_send_from_pa);
   if (openSpendId) await dismissSpend(openSpendId);
   if (sweep) {
     await window.wallets?.sweepSignSend({

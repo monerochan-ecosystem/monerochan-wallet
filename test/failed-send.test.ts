@@ -247,7 +247,7 @@ test("the TxLog detail explains a fetch failure and keeps the saved transaction 
     ]) {
       current.tx_logs = [{ ...recoveryCache().failed, ...fields } as walletApi.TxLog];
       const before = structuredClone(current);
-      rows.mockReturnValue([{ primary_address: "wallet", cache: current, tx_logs: current.tx_logs }] as unknown as ReturnType<typeof init.actionLogWallets>);
+      rows.mockReturnValue([{ primary_address: "wallet", cache: current, tx_logs: current.tx_logs, transactions: [] }] as unknown as ReturnType<typeof init.actionLogWallets>);
       const view = actionLogTx({ wallet: "wallet", index: "0" }).renderBackend();
       expect(view).toContain("The node did not reply. The transaction may still have been sent.");
       expect(view).not.toContain("Failed to fetch");

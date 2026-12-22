@@ -53,11 +53,12 @@ const sentUntil = new Map<string, number>();
 const dismissedStatus = new Map<string, number>();
 const executedHint = new Map<string, string>();
 let ignoredSpendId: string | null = null;
-let lastSpendId: string | null = null;
+// a request keeps its own draft, the same on every route. route drafts never hold request values.
+let requestKey: string | null = null;
 function routeKey(): string {
   return currentlySelectedWallet()?.primary_address ?? "";
 }
-function draft(key = routeKey()): SendDraft {
+function draft(key = requestKey ?? routeKey()): SendDraft {
   let row = drafts.get(key);
   if (!row) drafts.set(key, (row = { amount: "", address: "", amountAtomic: null, parsed: null }));
   return row;
@@ -76,10 +77,11 @@ export function walletUnlocked(): boolean {
   if (window.unlocked === undefined) return false;
   return window.unlocked;
 }
+// the request waits for SEND or RESET. a call in accept or execute_start is a send in flight.
 function spendOpen(): InvocationState | null {
-  return (
-    window.wallets?.actionLogOpened?.getActiveByPermissions(["spend"])[0] ?? null
-  );
+  return window.wallets?.actionLogOpened
+    ?.getActiveByPermissions(["spend"])
+    .find((o) => o.lastType !== "accept" && o.lastType !== "execute_start") ?? null;
 }
 function sendButtonActive() {
   if (coinControlIsOn())
@@ -252,6 +254,11 @@ function executedHintMarkup() {
   </div>`;
 }
 export function sendPlateContent() {
+  const raw = selfSpendIsOn() ? null : spendOpen();
+  if (raw && raw.invocationId !== ignoredSpendId) ignoredSpendId = null;
+  const open =
+    raw && raw.invocationId === ignoredSpendId ? null : raw;
+  requestKey = open ? "request:" + open.invocationId : null;
   const row = draft();
   const released = takeReleasedDraft();
   if (released) {
@@ -267,10 +274,6 @@ export function sendPlateContent() {
     amountAtomic: row.amountAtomic,
     parsed: row.parsed,
   });
-  const raw = selfSpendIsOn() ? null : spendOpen();
-  if (raw && raw.invocationId !== ignoredSpendId) ignoredSpendId = null;
-  const open =
-    raw && raw.invocationId === ignoredSpendId ? null : raw;
   // a spend tool call arrived. switch to standard tx so the tool plate is visible
   if (open && coinControlIsOn()) forceStandardMode();
   const toolAmount = open?.amount
@@ -280,16 +283,9 @@ export function sendPlateContent() {
   const toolInfoSnippet = toolInfo(open);
   const validitySnippet = validityMessage(open);
   // the amount field shows only in standard mode. the tool sync runs only then too.
-  // the open call fills and locks the fields. a shown call that ends outside the plate clears its values.
+  // the open call fills and locks the fields of its own draft.
   if (!coinControlIsOn()) {
-    const newSpend = !!open && open.invocationId !== lastSpendId;
-    const ended = !open && lastSpendId
-      ? window.wallets?.actionLogOpened?.invocations().find((item) => item.invocationId === lastSpendId)
-      : undefined;
-    if (ended && row.address === ended.address) clearSendForm();
-    lastSpendId = open?.invocationId ?? null;
     if (toolAmount != null) parseAmountCallback(convertBigIntAmount(toolAmount));
-    else if (newSpend) parseAmountCallback("");
     if (open?.address && row.address !== open.address) void parseAddressCallback(open.address);
   }
   const parsedAmountBiggerThanAvailable =

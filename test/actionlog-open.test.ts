@@ -86,7 +86,7 @@ test("the Self Spend button opens the SDK sidebar for its TxLog row", async () =
   const cache = { outputs: { "7": {} }, pending_spent_utxos: { "7": 0 }, tx_logs };
   const openSidebar = mock(async () => {});
   const openedWallets = { actionLogOpened: { openSidebar }, wallets: [
-    { primary_address: wallet, wallet_route: "main/no_domain/single/0", cache, tx_logs },
+    { primary_address: wallet, wallet_route: "main/no_domain/single/0", cache, tx_logs, transactions: [] },
   ] } as unknown as NonNullable<ReturnType<typeof init.actionLogWalletsOpened>>;
   const rows = spyOn(init, "actionLogWallets").mockReturnValue(openedWallets.wallets);
   const openedState = spyOn(init, "actionLogWalletsOpened").mockReturnValue(openedWallets);
@@ -138,15 +138,20 @@ test("history details link a manual send to its TxLog", async () => {
   const before = Object.getOwnPropertyDescriptor(globalThis, "window");
   Object.defineProperty(globalThis, "window", { configurable: true, value: {} });
   try {
-    const visit = (view: MiniHtmlString): MiniHtmlString | undefined => {
-      if (view.stringLiterals.some((text) => text.includes('class="details"'))) return view;
-      for (const value of (view.values as unknown[]).flat(Infinity)) if (isMiniHtml(value)) { const found = visit(value); if (found) return found; }
+    // the first click handler of the view that has the mark
+    const handler = (view: MiniHtmlString, mark: string): (() => unknown) | undefined => {
+      if (view.stringLiterals.some((text) => text.includes(mark)))
+        return view.values[view.stringLiterals.findIndex((text) => text.endsWith("onclick="))] as () => unknown;
+      for (const value of (view.values as unknown[]).flat(Infinity)) if (isMiniHtml(value)) { const found = handler(value, mark); if (found) return found; }
     };
-    const details = visit(historyPlate())!;
-    const click = details.values[details.stringLiterals.findIndex((text) => text.endsWith("onclick="))];
-    if (typeof click !== "function") throw Error("missing history details handler");
-    (click as () => void)();
+    handler(historyPlate(), 'class="details"')!();
     expect(historyPlate().renderBackend()).toContain("txlog");
+    // the second press on the history link closes the tab
+    const link = handler(historyPlate(), "text-decoration: underline;")!;
+    await link();
+    expect(tabs.map((tab) => tab.url)).toEqual([`${base}?wallet=wallet-b#/tx/wallet-b/0`]);
+    await link();
+    expect(tabs).toEqual([]);
   } finally { selected.mockRestore(); if (before) Object.defineProperty(globalThis, "window", before); else Reflect.deleteProperty(globalThis, "window"); }
 });
 
@@ -183,16 +188,15 @@ test("a received transaction has details without creating a send log", async () 
   } finally { selected.mockRestore(); if (before) Object.defineProperty(globalThis, "document", before); else Reflect.deleteProperty(globalThis, "document"); }
 });
 
-test("pressing the same transaction link twice closes its tab", async () => {
+test("a txlog press on another transaction, or without toggle, keeps the tab", async () => {
   const { openActionLogTx } = await import("../wallet/actionlog/open");
-  await openActionLogTx("wallet-b", "a".repeat(64));
-  expect(tabs).toHaveLength(1);
-  await openActionLogTx("wallet-b", "a".repeat(64));
-  expect(tabs).toHaveLength(0);
-  await openActionLogTx("wallet-b", 1);
-  await openActionLogTx("wallet-b", 2);
+  await openActionLogTx("wallet-b", 1, true);
+  await openActionLogTx("wallet-b", 2, true);
   expect(tabs).toHaveLength(1);
   expect(tabs[0]?.url).toContain("#/tx/wallet-b/2");
+  // the coin control txlog buttons only open and focus the tab
+  await openActionLogTx("wallet-b", 2);
+  expect(tabs).toHaveLength(1);
 });
 
 test("the transaction list keeps blockchain order when block times disagree", async () => {
@@ -226,10 +230,10 @@ test("the transaction list keeps History pending and mined order when failed sen
     { timestamp: 20000, height: 20, inputs_index: ["2"], payments: [], broadcast_accepted: true, signed_tx: "sent" },
     { timestamp: 1, height: 0, inputs_index: ["3"], payments: [], broadcast_accepted: true, signed_tx: "pending" },
   ];
-  const selfInput = { spent_block_height: 40, spent_block_timestamp: 40, spent_in_tx_hash: "self-hash" };
-  const sentInput = { spent_block_height: 35, spent_block_timestamp: 35, spent_in_tx_hash: "sent-hash" };
+  const selfInput = { spent_block_height: 40, spent_in_tx_hash: "self-hash" };
+  const sentInput = { spent_block_height: 35, spent_in_tx_hash: "sent-hash" };
   const transactions = [
-    { tx_hash: "sent-hash", amount: -1n, inputs: [sentInput], outputs: [], status: { status: "pending", unlock_height: 45 }, txlog: { ...logs[2] } },
+    { tx_hash: "sent-hash", amount: -1n, inputs: [sentInput], outputs: [{ block_height: 35, block_timestamp: 35 }], status: { status: "pending", unlock_height: 45 }, txlog: { ...logs[2] } },
     { tx_hash: "self-hash", amount: -1n, inputs: [selfInput], outputs: [{ block_height: 40, block_timestamp: 40 }], status: { status: "pending" }, txlog: { ...logs[1] } },
     { tx_hash: "new-receipt", amount: 1n, inputs: [], outputs: [{ block_height: 45, block_timestamp: 45 }], status: { status: "spendable" } },
   ];
@@ -250,8 +254,50 @@ test("the transaction list keeps History pending and mined order when failed sen
       "txlog-ordered-3", "transaction-ordered-new-receipt", "txlog-ordered-1",
       "txlog-ordered-0", "txlog-ordered-2",
     ]);
+    // a card shows its height one time, in the corner
+    expect(page.includes("height:")).toBe(false);
   } finally {
     selected.mockRestore(); historyWallet.mockRestore();
     if (original) Object.defineProperty(globalThis, "document", original); else Reflect.deleteProperty(globalThis, "document");
   }
+});
+
+test("the all wallets list shows the unmined sends of all wallets newest first", async () => {
+  const init = await import("../wallet/actionlog/init");
+  const { actionLogTx, actionLogList } = await import("../wallet/actionlog/page");
+  const wallet = (primary_address: string, timestamp: number) => {
+    const logs = [{ timestamp, height: 20, inputs_index: [], payments: [], broadcast_accepted: true, signed_tx: primary_address }];
+    return { primary_address, cache: { outputs: {}, tx_logs: logs }, tx_logs: logs, transactions: [], prepending_txs: [{ txlog: logs[0], amount: -1n, inputs: [] }] };
+  };
+  // the wallet list order is not the time order
+  const selected = spyOn(init, "actionLogWallets").mockReturnValue([wallet("older", 1000), wallet("newer", 2000)] as never);
+  const original = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { onkeydown: null, getElementById: () => null } });
+  try {
+    actionLogTx({ wallet: "older", index: "0" });
+    const page = actionLogList().renderBackend();
+    expect([...page.matchAll(/id="(txlog-[^"]+)"/g)].map((match) => match[1])).toEqual(["txlog-newer-0", "txlog-older-0"]);
+  } finally { selected.mockRestore(); if (original) Object.defineProperty(globalThis, "document", original); else Reflect.deleteProperty(globalThis, "document"); }
+});
+
+test("the transaction details show the block height corner like the list cards", async () => {
+  const init = await import("../wallet/actionlog/init");
+  const { actionLogTx } = await import("../wallet/actionlog/page");
+  const logs = [{ timestamp: 1, height: 20, inputs_index: [], payments: [], broadcast_accepted: true, signed_tx: "sent" }];
+  const receipt = { tx_hash: "receipt", amount: 1n, inputs: [], outputs: [{ block_height: 45, block_timestamp: 45 }], status: { status: "spendable" } };
+  const sent = { tx_hash: "sent-hash", amount: -1n, inputs: [], outputs: [{ block_height: 35, block_timestamp: 35 }], status: { status: "pending" }, txlog: { ...logs[0] } };
+  const wallets = (transactions: unknown[]) => [{ primary_address: "corner", cache: { outputs: {}, tx_logs: logs }, tx_logs: logs, transactions }] as never;
+  const selected = spyOn(init, "actionLogWallets").mockReturnValue(wallets([receipt]));
+  const original = Object.getOwnPropertyDescriptor(globalThis, "document");
+  Object.defineProperty(globalThis, "document", { configurable: true, value: { onkeydown: null } });
+  try {
+    // the corner is the last element of the detail card, as in a list card
+    const card = (index: string) => actionLogTx({ wallet: "corner", index }).values.filter(isMiniHtml)
+      .find((value) => value.stringLiterals.some((text) => text.includes('class="log-info"')))?.renderBackend();
+    expect(card("receipt")).toEndWith('<div class="log-block-height">45</div></div>');
+    expect(card("0")).toEndWith('<div class="log-block-height">20</div></div>');
+    selected.mockReturnValue(wallets([sent, receipt]));
+    expect(card("0")).toEndWith('<div class="log-block-height">35</div></div>');
+    expect(card("0")).toMatch(/recorded send height<\/div>\s*<div class="log-info-value">20</);
+  } finally { selected.mockRestore(); if (original) Object.defineProperty(globalThis, "document", original); else Reflect.deleteProperty(globalThis, "document"); }
 });

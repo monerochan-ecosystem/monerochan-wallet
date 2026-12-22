@@ -94,3 +94,10 @@ test("all wallets remains available when there are no current routes", () => {
     { value: "", label: "all wallets" },
   ]);
 });
+
+test("a sign-in appears under the wallet that signed the challenge", () => {
+  const row = { toolId: "003" as const, address: "wallet-b", context_domain: "shop.example" };
+  expect(matchesWallet(row, "wallet-b", wallets)).toBe(true);
+  expect(matchesWallet(row, "wallet-a", wallets)).toBe(false);
+  expect(matchesWallet({ toolId: "003" }, "wallet-b", wallets)).toBe(false);
+});
