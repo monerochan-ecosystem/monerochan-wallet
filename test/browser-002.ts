@@ -56,7 +56,8 @@ async function findDashboard(): Promise<{ id: string }> {
   const s = await send("Target.attachToTarget", { targetId, flatten: true });
   await send("Page.enable", {}, s.sessionId);
   await send("Runtime.enable", {}, s.sessionId);
-  await send("Page.navigate", { url: "http://127.0.0.1:3003/dashboard#/wallets" }, s.sessionId);
+  // open the dashboard, then the wallets tab in the page. chrome keeps the sender url of the page load.
+  await send("Page.navigate", { url: "http://127.0.0.1:3003/dashboard" }, s.sessionId);
   const secret = (await Bun.file(new URL("../../monero-payment-links/.env", import.meta.url)).text())
     .split("\n")
     .find((line) => line.startsWith("ADMIN_SECRET="))
@@ -68,7 +69,7 @@ async function findDashboard(): Promise<{ id: string }> {
     await send("Runtime.evaluate", {
       expression: `(() => {
         const el = document.querySelector("input[name=password]");
-        if (!el || !el.form) return "no";
+        if (!el || !el.form) { location.hash = "#/wallets"; return "tab"; }
         el.value = ${JSON.stringify(secret)};
         el.form.submit();
         return "submitted";

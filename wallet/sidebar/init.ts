@@ -139,6 +139,7 @@ export async function initToolInvocation() {
 const plateByPermission = {
   spend: lowerButtonIds.send,
   share_view: lowerButtonIds.wallets,
+  authorize: lowerButtonIds.wallets,
 } as const;
 
 function openTimestamp(o: InvocationState): number {
@@ -148,7 +149,9 @@ function openTimestamp(o: InvocationState): number {
 }
 
 function newestOpen(): InvocationState | null {
-  const all = log()?.invocations("active") ?? [];
+  const all = (log()?.invocations("active") ?? []).filter(
+    (o) => o.lastType !== "accept" && o.lastType !== "execute_start",
+  );
   if (!all.length) return null;
   all.sort((a, b) => openTimestamp(b) - openTimestamp(a));
   return all[0] ?? null;

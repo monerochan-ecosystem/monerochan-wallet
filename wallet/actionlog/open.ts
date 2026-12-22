@@ -46,6 +46,6 @@ export function openActionLogPage(invocationId?: string, wallet?: string) {
   return openActionLogRoute(invocationId ? `/invo/${invocationId}` : "/", wallet);
 }
 
-export function openActionLogTx(wallet: string, index: number | string) {
-  return openActionLogRoute(`/tx/${wallet}/${index}`, wallet, true);
+export function openActionLogTx(wallet: string, index: number | string, toggle = false) {
+  return openActionLogRoute(`/tx/${wallet}/${index}`, wallet, toggle);
 }

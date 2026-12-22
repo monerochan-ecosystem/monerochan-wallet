@@ -1,5 +1,20 @@
 import { html } from "@spirobel/mininext";
 
+export const walletSelectStyles = html`<style>
+  .wallet-select {
+    min-width: 0;
+    flex: 1;
+    padding: 10px 8px;
+    border: 2px solid rgba(255, 255, 255, 0.3);
+    border-radius: 4px;
+    background: #333;
+    color: white;
+    font: inherit;
+    font-size: 16px;
+    color-scheme: dark;
+  }
+</style>`;
+
 export type InputHandler = (event: Event) => unknown;
 export function textInput(
   id: string,

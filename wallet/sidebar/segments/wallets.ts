@@ -1,4 +1,5 @@
 import {
+  authorizeWallets,
   convertBigIntAmount,
   getToolUiByPermissions,
   truncateDecimalString,
@@ -18,9 +19,10 @@ import {
   type WalletRoute,
 } from "@spirobel/seedphrase";
 import { initWallets } from "../init";
-import { textInput } from "../ui/input";
+import { textInput, walletSelectStyles } from "../ui/input";
 import { openActionLogPage, toggleActionLogPage } from "../../actionlog/open";
 import { shareToolInfo } from "./toolInfo";
+import { loadPassphrase } from "./onboarding";
 let shareOpen: InvocationState | null = null;
 let shareBusyId: string | null = null;
 let executedShareId: string | null = null;
@@ -30,6 +32,9 @@ let restoreRouteMessage: MiniHtmlString = html`<div></div>`;
 let removeRouteMessage: MiniHtmlString = html`<div></div>`;
 let removeRouteInput = "";
 let restoreRouteInput = "";
+function requestedShareWalletRoute(call: InvocationState): WalletRoute {
+  return { identity: "main", domain: call.context_domain ?? "", wallet_type: "single", wallet_slot: String(call.wallet_slot ?? 0) };
+}
 function inputValue(event: Event) {
   return (event.target as HTMLInputElement).value;
 }
@@ -87,9 +92,47 @@ async function restoreWalletRouteHandler() {
   }
 }
 
+function openByPermission(permission: "authorize" | "share_view"): InvocationState | null {
+  return window.wallets?.actionLogOpened
+    ?.getActiveByPermissions([permission])
+    .find((o) => o.lastType !== "accept" && o.lastType !== "execute_start") ?? null;
+}
+
+function authorizePlate() {
+  const log = window.wallets?.actionLogOpened;
+  const call = openByPermission("authorize");
+  if (!log || !call) return "";
+  const ui = getToolUiByPermissions(["authorize"]);
+  const selected = currentlySelectedWallet();
+  const eligible = authorizeWallets(allWallets(), call.context_domain ?? "");
+  const selectedEligible = !!selected && eligible.includes(selected);
+  const origin = call.context_href && URL.canParse(call.context_href)
+    ? new URL(call.context_href).origin : "";
+  const canSign = call.valid === "valid" && (call.lastType === "validate_result" || call.lastType === "execute_error") && selectedEligible;
+  return html`<div class="tool-info authorize-plate">
+    <span class="tool-label">${ui?.openTitle}</span>
+    <div class="tool-row">
+      <span class="tool-context">site:</span>
+      <span class="tool-value">${origin}</span>
+    </div>
+    <label class="tool-wallet-choice"><span class="tool-context">primary address</span>
+      <output class="tool-value">${selected?.primary_address}</output>
+    </label>
+    <label class="tool-wallet-choice"><span class="tool-context">wallet</span>
+      <select class="wallet-select" onchange=${(event: Event) => { router.navigate(inputValue(event)); }}>
+        ${allWallets().map((wallet) => html`<option value="${wallet.wallet_route}" selected=${wallet === selected} disabled=${!eligible.includes(wallet)}>${wallet.wallet_route}</option>`)}
+      </select>
+    </label>
+    <div class="tool-hint">${call.valid === "invalid" ? "This sign-in link is invalid." : selectedEligible ? call.error : `This route cannot sign in here. Use a route for ${call.context_domain}, where you clicked the link.`}</div>
+    <div class="tool-actions">
+      <button id="authorizeWallet" class="tool-action" disabled=${!canSign} onclick=${() => log.execute(call.invocationId, { primary_address: selected?.primary_address })}>${ui?.acceptLabel}</button>
+      <button class="tool-action" onclick=${() => log.dismiss(call.invocationId)}>${ui?.dismissLabel}</button>
+    </div>
+  </div>`;
+}
+
 export function walletsPlate() {
-  const al = window.wallets?.actionLogOpened;
-  shareOpen = al?.getActiveByPermissions(["share_view"])[0] ?? null;
+  shareOpen = openByPermission("share_view");
   if (shareOpen?.invocationId !== shareBusyId) shareBusyId = null;
   if (shareOpen?.lastType === "execute_error") shareBusyId = null;
   const shareUi = getToolUiByPermissions(["share_view"]);
@@ -98,13 +141,18 @@ export function walletsPlate() {
     if (!t) return "";
     const acceptLabel = shareUi?.acceptLabel ?? "ACCEPT";
     const dismissLabel = shareUi?.dismissLabel ?? "DISMISS";
+    const requestedRoute = walletRouteToString(requestedShareWalletRoute(t));
+    const existing = allWallets().some(wallet => wallet.wallet_route === requestedRoute);
     return shareToolInfo(
       t,
       html`<div style="display: contents;">
-        ${t.error ? html`<div class="tool-hint">${t.error}</div>` : ""}
+        <label class="tool-wallet-choice"><span class="tool-context">requested wallet</span>
+          <output id="shareWalletRoute" class="wallet-select">${existing ? "" : "Create "}${requestedRoute}</output>
+        </label>
+        <div class="tool-hint">${t.error || (t.valid === "invalid" ? "This share link is invalid." : `${!existing ? "Accept creates this route and shares its view key" : currentlySelectedWallet()?.wallet_route === requestedRoute ? "Accept shares this route's view key" : "A different wallet route is selected. Accept shares the requested route's view key"} with ${t.context_domain}.`)}</div>
         <div class="tool-actions">
-          <span class="tool-action" id="acceptShareWallet" onclick=${acceptShareViewWalletTool}>${acceptLabel}</span>
-          <span class="tool-action" id="dismissShareWallet" onclick=${dismissShareViewWalletTool}>${dismissLabel}</span>
+          <button class="tool-action" id="acceptShareWallet" disabled=${t.valid !== "valid"} onclick=${acceptShareViewWalletTool}>${acceptLabel}</button>
+          <button class="tool-action" id="dismissShareWallet" onclick=${dismissShareViewWalletTool}>${dismissLabel}</button>
         </div>
       </div>`,
     );
@@ -123,7 +171,7 @@ export function walletsPlate() {
       const amount = convertBigIntAmount(wallet.amount || 0n);
       const amountTrun = truncateDecimalString(amount, 3);
       return html`<div class="wallet-route">
-        <a class="wallet-route-link" href=${router.link(wallet.wallet_route || "")}>
+        <a class="wallet-route-link ${wallet.primary_address === currentlySelectedWallet()?.primary_address ? "selected-wallet-route" : ""}" href=${router.link(wallet.wallet_route || "")}>
           ${wallet.wallet_route || '""'}
         </a>
         <div class="wallet-route-amount ${colorclass}">${amountTrun}</div>
@@ -144,6 +192,9 @@ export function walletsPlate() {
           font-size: 16px;
           font-weight: 700;
           place-self: flex-start;
+        }
+        .wallet-route-link.selected-wallet-route {
+          color: white;
         }
         .wallet-route {
           display: grid;
@@ -214,7 +265,9 @@ export function walletsPlate() {
         }
       </style>
       ${shareWalletToolStyles}
+      ${walletSelectStyles}
       ${toolInfoSnippet}
+      ${authorizePlate()}
       ${walletsList()}
       <div style="margin-top: 15px; user-select: none;">
         <span id="openWalletsAdvancedOptionsButton" onclick=${openWalletsAdvancedOptionsHandler}>advanced options</span>
@@ -334,36 +387,36 @@ async function dismissShareViewWalletTool() {
 }
 
 async function acceptShareViewWalletTool() {
-  const open =
-    window.wallets?.actionLogOpened?.getActiveByPermissions(["share_view"])[0] ??
-    null;
+  const open = openByPermission("share_view");
   if (!open?.invocationId) return;
   if (shareBusyId === open.invocationId && open.lastType !== "execute_error")
     return;
   shareBusyId = open.invocationId;
   executedShareId = open.invocationId;
   executedShareDismissed = false;
-  const wallet_slot = String(open.wallet_slot ?? 0);
-
-  const walletRoute: WalletRoute = {
-    identity: "main",
-    domain: open.context_domain ?? "",
-    wallet_type: "single" as const,
-    wallet_slot,
-  };
-  const primary_address = await addWalletFromRoute(walletRoute);
-  const viewkey = Bun.env[`vk${primary_address}`];
-  if (!primary_address || !viewkey) return;
-  await window.wallets?.actionLogOpened?.execute(open.invocationId, {
-    viewkey,
-    primary_address,
-  });
+  try {
+    const walletRoute = requestedShareWalletRoute(open);
+    const primary_address = await addWalletFromRoute(walletRoute);
+    const viewkey = Bun.env[`vk${primary_address}`];
+    if (!primary_address || !viewkey) {
+      shareBusyId = null;
+      return;
+    }
+    router.navigate(walletRouteToString(walletRoute));
+    await window.wallets?.actionLogOpened?.execute(open.invocationId, {
+      viewkey,
+      primary_address,
+    });
+  } catch (err) {
+    shareBusyId = null;
+    throw err;
+  }
 }
 
 export async function addWalletFromRoute(walletRoute: WalletRoute) {
   const seedphrase = Bun.env["SEEDPHRASE"];
   if (!seedphrase) return;
-  const passphrase = Bun.env["PASSPHRASE"];
+  const passphrase = await loadPassphrase();
   const spendkeySecretSeed = getWalletSecret({
     route: walletRoute,
     password: passphrase,
@@ -461,6 +514,9 @@ function shareWalletToolStyles() {
         margin-top: 4px;
         margin-bottom: 4px;
         line-height: 1.4;
+        /* room for two lines, so the plate keeps its size */
+        height: 2.8em;
+        overflow-y: auto;
       }
       .tool-actions {
         display: flex;
@@ -481,6 +537,28 @@ function shareWalletToolStyles() {
         border-radius: 4px;
         padding: 2px 4px;
         user-select: none;
+      }
+      .authorize-plate {
+        overflow-wrap: anywhere;
+      }
+      .authorize-plate > .tool-label {
+        margin-bottom: 8px;
+      }
+      .tool-wallet-choice {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        margin-top: 4px;
+      }
+      button.tool-action {
+        background: transparent;
+        color: inherit;
+        font: inherit;
+      }
+      button.tool-action:disabled {
+        opacity: 0.3;
+        cursor: not-allowed;
+        color: inherit;
       }
       .tool-action:hover {
         color: white;

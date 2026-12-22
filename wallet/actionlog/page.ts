@@ -2,7 +2,7 @@ import {
   canRebroadcastTx,
   canReleaseInputs,
   convertBigIntAmount,
-  getToolUiByPermissions,
+  tools,
   txFailed,
   type ActionLogEvent,
   type InvocationState,
@@ -10,6 +10,7 @@ import {
   type FoundTransaction,
 } from "@spirobel/monero-wallet-api/unpacked";
 import { html, type MiniHtmlString } from "@spirobel/mininext";
+import { walletSelectStyles } from "../sidebar/ui/input";
 import { actionLog, actionLogHeight, actionLogWallets, actionLogWalletsOpened } from "./init";
 import { router } from "./router";
 import { formatConfirmationEta, minedSpendHeight, txLogConfirmationEta } from "../sidebar/segments/toolInfo";
@@ -23,7 +24,7 @@ export type LogWallet = {
 
 type InvocationWallet = Pick<
   InvocationState,
-  "toolId" | "wallet_to_send_from_pa" | "wallet_slot" | "context_domain"
+  "toolId" | "wallet_to_send_from_pa" | "wallet_slot" | "context_domain" | "address"
 >;
 
 export function matchesWallet(
@@ -33,6 +34,7 @@ export function matchesWallet(
   txWallet?: string,
 ): boolean {
   if (!selectedWallet) return true;
+  if (row.toolId === "003") return row.address === selectedWallet;
   const source = row.wallet_to_send_from_pa || txWallet;
   if (source) return source === selectedWallet;
   if (row.toolId !== "002" || row.context_domain === undefined) return false;
@@ -113,15 +115,11 @@ function formatTime(timestamp?: string | number) {
   });
 }
 
-function titleFor(row: { toolId?: string }) {
-  if (row.toolId === "001")
-    return getToolUiByPermissions(["spend"])?.openTitle ?? "001";
-  if (row.toolId === "002")
-    return getToolUiByPermissions(["share_view"])?.openTitle ?? "002";
-  return row.toolId ?? "";
+function titleFor(row: Pick<InvocationState, "toolId">) {
+  return tools[row.toolId]?.ui?.openTitle ?? row.toolId;
 }
 
-const styles = html`<style>
+const styles = html`${walletSelectStyles}<style>
   .log-page {
     max-width: 720px;
     margin: 0 auto;
@@ -132,18 +130,6 @@ const styles = html`<style>
     gap: 12px;
     flex: 1 1 290px;
     min-width: 0;
-  }
-  .log-wallet-filter {
-    min-width: 0;
-    flex: 1;
-    padding: 10px 8px;
-    border: 2px solid rgba(255, 255, 255, 0.3);
-    border-radius: 4px;
-    background: #333;
-    color: white;
-    font: inherit;
-    font-size: 16px;
-    color-scheme: dark;
   }
   .log-title {
     font-size: 18px;
@@ -363,10 +349,13 @@ function txlogRows(logs: TxLogRow[]): TransactionRow[] {
   }));
   const mined = wallets.flatMap((wallet) => (wallet.transactions ?? []).toReversed().map((transaction) => ({
     row: findLog(wallet.primary_address, transaction.txlog) ?? { wallet: wallet.primary_address, transaction },
-    height: transaction.outputs[0]?.block_height ?? minedSpendHeight(transaction.inputs, transaction.tx_hash) ?? 0,
-    time: (transaction.outputs[0]?.block_timestamp ?? transaction.inputs.find((input) => input.spent_in_tx_hash === transaction.tx_hash)?.spent_block_timestamp ?? 0) * 1000,
+    height: transaction.outputs[0]?.block_height ?? 0,
+    time: (transaction.outputs[0]?.block_timestamp ?? 0) * 1000,
   })));
-  if (wallets.length > 1) mined.sort((a, b) => b.height - a.height);
+  if (wallets.length > 1) {
+    pending.sort((a, b) => b.log.timestamp - a.log.timestamp);
+    mined.sort((a, b) => b.height - a.height);
+  }
   const inHistory = new Set<TransactionRow>([...pending, ...mined.map((tx) => tx.row)]);
   const extra = logs
     .filter((row) => (!walletFilter || row.wallet === walletFilter) && !inHistory.has(row))
@@ -413,13 +402,18 @@ function txEtaLine(row: TxLogRow) {
     : "";
 }
 
-function txlogItem(row: TransactionRow) {
+// the block height corner of a list or detail card.
+// the mined block height, else the recorded send height.
+function blockNumber(row: TransactionRow) {
   const sendLog = "log" in row ? row.log : undefined;
   const transaction = "transaction" in row ? row.transaction : actionLogWallets()
     .find((wallet) => wallet.primary_address === row.wallet)?.transactions.find((tx) => sendLog && tx.txlog &&
       tx.txlog.timestamp === sendLog.timestamp && tx.txlog.signed_tx === sendLog.signed_tx);
-  const blockHeight = transaction?.outputs[0]?.block_height ?? (transaction ? minedSpendHeight(transaction.inputs, transaction.tx_hash) : undefined) ?? sendLog?.height;
-  const blockNumber = blockHeight === undefined ? "" : html`<div class="log-block-height">${blockHeight}</div>`;
+  const blockHeight = transaction?.outputs[0]?.block_height ?? sendLog?.height;
+  return blockHeight === undefined ? undefined : html`<div class="log-block-height">${blockHeight}</div>`;
+}
+
+function txlogItem(row: TransactionRow) {
   if ("transaction" in row) {
     const tx = row.transaction;
     const output = tx.outputs[0];
@@ -429,7 +423,7 @@ function txlogItem(row: TransactionRow) {
       <div>${convertBigIntAmount(tx.amount)} XMR</div>
       <div class="log-address">${tx.tx_hash}</div>
       <div class="log-address">wallet: ${row.wallet.slice(0, 12)}…</div>
-      ${blockNumber}
+      ${blockNumber(row)}
     </div>`;
   }
   const log = row.log;
@@ -448,7 +442,7 @@ function txlogItem(row: TransactionRow) {
       ${log.inputs_index?.length
         ? html`<span class="log-address">inputs: ${log.inputs_index.join(", ")}</span>`
         : ""}
-      <span class="log-address">wallet: ${row.wallet.slice(0, 12)}… height: ${log.height ?? ""}</span>
+      <span class="log-address">wallet: ${row.wallet.slice(0, 12)}…</span>
     </div>
     ${txEtaLine(row)}
     ${log.invocationId
@@ -463,7 +457,7 @@ function txlogItem(row: TransactionRow) {
           tool call
         </div>`
       : ""}
-    ${blockNumber}
+    ${blockNumber(row)}
   </div>`;
 }
 
@@ -471,7 +465,7 @@ function walletDropdown(): MiniHtmlString {
   const options = walletFilterOptions(actionLogWallets());
   const chosen = options.find((option) => option.value === walletFilter);
   return html`<select
-    class="log-wallet-filter"
+    class="wallet-select"
     id="log-wallet"
     aria-label="wallet"
     title="${chosen?.label ?? ""}"
@@ -668,7 +662,7 @@ function listPage(): MiniHtmlString {
 }
 
 function eventLine(timestamp: string | number, value: string | MiniHtmlString): MiniHtmlString {
-  return html`<div class="log-event"><span class="log-event-time">${formatTime(timestamp)}</span> ${value}</div>`;
+  return html`<div class="log-event">${formatTime(timestamp)} ${value}</div>`;
 }
 
 function toolEventLine(ev: ActionLogEvent): MiniHtmlString {
@@ -713,6 +707,7 @@ function invoRows(head?: InvocationState | null): MiniHtmlString[] {
   addInfoRow(rows, "address", head.address);
   addInfoRow(rows, "from", head.wallet_to_send_from_pa);
   addInfoRow(rows, "wallet slot", head.wallet_slot);
+  addInfoRow(rows, "challenge", head.challenge);
   addInfoRow(rows, "valid", head.valid);
   addInfoRow(rows, "no check", head.no_check);
   addInfoRow(rows, "context", head.context_domain);
@@ -890,7 +885,7 @@ function txlogPage(wallet: string, index: string): MiniHtmlString {
       return html`<div class="log-page">${styles}
         <div class="log-home" id="log-home" onclick=${goHome}>action log</div>
         <div class="log-title">transaction</div>
-        ${invoInfo(rows)}
+        ${invoInfo(rows, blockNumber({ wallet, transaction: tx }))}
         <div class="log-back" id="log-back" onclick=${goHome}>back</div>
       </div>`;
     }
@@ -901,7 +896,7 @@ function txlogPage(wallet: string, index: string): MiniHtmlString {
     <div class="log-home" id="log-home" onclick=${goHome}>action log</div>
     <div class="log-title">txlog</div>
     <div class="log-status">${row ? txStatus(row.log, row.recovery) : ""}</div>
-    ${row ? invoInfo(txInfoRows(row), txLogNavigation(row)) : html`<div class="log-empty">no send</div>`}
+    ${row ? invoInfo(txInfoRows(row), html`${txLogNavigation(row)}${blockNumber(row)}`) : html`<div class="log-empty">no send</div>`}
     ${row ? txEtaLine(row) : ""}
     ${row ? txRecoveryActions(row) : ""}
     ${row ? txLogEvents(row.log, selfSpend?.log.last_broadcast_at) : ""}

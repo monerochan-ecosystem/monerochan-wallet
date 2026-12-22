@@ -4,6 +4,7 @@ import * as walletApi from "@spirobel/monero-wallet-api/unpacked";
 import {
   chooseSelectedWalletRoute,
   initSidebar,
+  initToolInvocation,
   selectedWalletRouteStore,
   SelectedWalletRouteStore,
 } from "../wallet/sidebar/init";
@@ -11,6 +12,7 @@ import * as coincontrol from "../wallet/sidebar/segments/coincontrol";
 import * as input from "../wallet/sidebar/ui/input";
 import { developerSettings } from "../wallet/sidebar/segments/developerSettings";
 import { router } from "../wallet/sidebar/router";
+import { walletsPlate } from "../wallet/sidebar/segments/wallets";
 
 // selection lives in ScanSettings.json through the existing lib file helpers
 // inject read and write functions so these tests do not change wallet files
@@ -268,7 +270,10 @@ test("developer reset deletes files when wallets are absent, stopped, or a named
   const navigate = spyOn(router, "navigate").mockImplementation((route: string) => { operations.push("navigate:" + route); });
   Object.defineProperty(globalThis, "location", { configurable: true, value: { reload: () => { operations.push("reload"); } } });
   try {
-    const stoppedWallet = { stopWorker: async () => { operations.push("stop"); throw new Error("background unavailable"); } };
+    const stoppedWallet = {
+      stopWorker: async () => { operations.push("stop"); throw new Error("background unavailable"); },
+      buildWallets: async () => { operations.push("rebuild"); },
+    };
     for (const wallets of [undefined, stoppedWallet, { id: "wallets" }]) {
       Object.defineProperty(globalThis, "window", { configurable: true, value: { wallets } });
       now += 2_000;
@@ -283,6 +288,7 @@ test("developer reset deletes files when wallets are absent, stopped, or a named
       expect(operations).toEqual([
         ...(wallets === stoppedWallet ? ["stop"] : []),
         ...names.map(name => "delete:" + name),
+        ...(wallets === stoppedWallet ? ["rebuild"] : []),
         "navigate:/onboarding", "reload",
       ]);
     }
@@ -298,4 +304,74 @@ test("developer reset deletes files when wallets are absent, stopped, or a named
       else Reflect.deleteProperty(globalThis, key);
     }
   }
+});
+
+test("an authorize request opens Wallets from the current sidebar plate", async () => {
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  const call = { invocationId: "login", toolId: "003" };
+  const actionLogOpened = {
+    invocations: () => [call],
+    getActiveByPermissions: (permissions: string[]) =>
+      permissions.includes("authorize") ? [call] : [],
+  };
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {
+    activeWalletPlate: "history", wallets: { actionLogOpened },
+  } });
+  try {
+    await initToolInvocation();
+    expect(window.activeWalletPlate).toBe("wallets");
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "window", previous);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+});
+
+// the wallets plate with open/in-flight calls. the selected route cannot sign in to shop.example.
+function walletsPlateWith(calls: Partial<walletApi.InvocationState> | Partial<walletApi.InvocationState>[]) {
+  const list = Array.isArray(calls) ? calls : [calls];
+  const previous = Object.getOwnPropertyDescriptor(globalThis, "window");
+  Object.defineProperty(globalThis, "window", { configurable: true, value: {
+    walletRouteParams: { identity: "main", domain: "no_domain", wallet_type: "single", wallet_slot: "0" },
+    wallets: {
+      wallets: [{ primary_address: "wallet-a", wallet_route: first }, { primary_address: "wallet-b", wallet_route: second }],
+      actionLogOpened: {
+        getActiveByPermissions: (permissions: string[]) =>
+          list.filter((c) => permissions.includes(c.toolId === "003" ? "authorize" : "share_view")),
+      },
+    },
+  } });
+  try {
+    return walletsPlate().renderBackend();
+  } finally {
+    if (previous) Object.defineProperty(globalThis, "window", previous);
+    else Reflect.deleteProperty(globalThis, "window");
+  }
+}
+
+test("an old sign-in error does not hide the route hint", () => {
+  expect(walletsPlateWith({ invocationId: "login", toolId: "003", valid: "valid", lastType: "execute_error",
+    error: "choose a wallet for this domain", context_domain: "shop.example", context_href: "https://shop.example/login" }))
+    .toContain("This route cannot sign in here. Use a route for shop.example, where you clicked the link.");
+});
+
+test("an invalid share link does not say that accept shares the view key", () => {
+  const page = walletsPlateWith({ invocationId: "share", toolId: "002", valid: "invalid", context_domain: "shop.example", wallet_slot: 1 });
+  expect(page).toContain("This share link is invalid.");
+  expect(page).not.toContain("Accept shares");
+});
+
+test("an in-flight share or sign-in call at [0] does not hide an open request", () => {
+  const sharePage = walletsPlateWith([
+    { invocationId: "busy-share", toolId: "002", lastType: "accept", context_domain: "old.example", wallet_slot: 1 },
+    { invocationId: "open-share", toolId: "002", valid: "valid", lastType: "session_start", context_domain: "shop.example", wallet_slot: 2 },
+  ]);
+  expect(sharePage).toContain("shop.example");
+  expect(sharePage).not.toContain("old.example");
+
+  const authPage = walletsPlateWith([
+    { invocationId: "busy-auth", toolId: "003", lastType: "execute_start", context_domain: "old.example", context_href: "https://old.example/login" },
+    { invocationId: "open-auth", toolId: "003", valid: "valid", lastType: "validate_result", context_domain: "shop.example", context_href: "https://shop.example/login" },
+  ]);
+  expect(authPage).toContain("https://shop.example");
+  expect(authPage).not.toContain("https://old.example");
 });
