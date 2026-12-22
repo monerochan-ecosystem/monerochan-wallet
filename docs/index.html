@@ -58,6 +58,44 @@
   }
   .bar nav a.logo:hover,
   .bar nav a.logo.active { color: var(--accent); }
+  .nav-more {
+    display: none;
+    position: relative;
+    margin-left: auto;
+  }
+  .nav-more-btn {
+    appearance: none;
+    background: none;
+    border: none;
+    border-bottom: 2px solid transparent;
+    color: var(--muted);
+    padding: 4px 4px 2px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+  }
+  .nav-more-btn:hover { color: var(--ink); }
+  .nav-more-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
+  .nav-more-menu {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    min-width: 140px;
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.08);
+    padding: 6px 8px;
+    z-index: 20;
+  }
+  .nav-more-menu[hidden] { display: none; }
+  .nav-more-menu a {
+    display: block;
+    padding: 5px 6px;
+    white-space: nowrap;
+  }
   main {
     max-width: 1080px;
     margin: 0 auto;
@@ -102,6 +140,21 @@
     padding: 1px 5px;
     font-size: 13px;
     overflow-wrap: anywhere;
+  }
+  pre {
+    background: #f0eff2;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 10px 12px;
+    margin: 8px 0;
+    overflow-x: auto;
+    font-size: 13px;
+    line-height: 1.45;
+  }
+  pre code {
+    background: none;
+    padding: 0;
+    font-size: inherit;
   }
   .shots { display: flex; flex-wrap: wrap; gap: 12px; align-content: start; }
   .shot { text-align: center; max-width: 340px; }
@@ -193,6 +246,24 @@
   a.tactile-switch:hover {
     color: rgba(255, 255, 255, 0.9);
   }
+  @media (max-width: 560px) {
+    .bar { padding: 8px 12px; flex-wrap: nowrap; }
+    .bar nav {
+      width: 100%;
+      flex-wrap: nowrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .bar nav a { white-space: nowrap; }
+    .bar nav a.nav-overflow-link { display: none; }
+    .nav-more { display: inline-flex; align-items: center; }
+  }
+  @media (max-width: 400px) {
+    .bar { padding: 8px 10px; }
+    .bar nav { gap: 6px; }
+    .bar nav a { font-size: 12.5px; padding: 2px 2px; }
+    .bar nav a.logo { font-size: 13px; margin-right: 0; }
+  }
   @media (max-width: 760px) {
     .card { grid-template-columns: minmax(0, 1fr); }
     .shot { max-width: 100%; }
@@ -206,8 +277,21 @@
     <nav id="nav">
       <a class="logo" href="#get">monerochan wallet</a>
       <a href="#tool-calls">tool calls</a>
+      <a href="#wallet-login">wallet login</a>
       <a href="#wallet">wallet</a>
-      <a href="#payment-links">payment links</a>
+      <a class="nav-overflow-link" href="#payment-links">payment links</a>
+      <div class="nav-more">
+        <button type="button" class="nav-more-btn" aria-label="more sections" aria-expanded="false" aria-controls="nav-more-menu">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <circle cx="8" cy="3" r="1.5" />
+            <circle cx="8" cy="8" r="1.5" />
+            <circle cx="8" cy="13" r="1.5" />
+          </svg>
+        </button>
+        <div id="nav-more-menu" class="nav-more-menu" hidden>
+          <a href="#payment-links">payment links</a>
+        </div>
+      </div>
     </nav>
   </div>
 </header>
@@ -233,7 +317,8 @@
     A website asks the wallet to do something through a tool link. The page never
     gets spend power. The wallet shows the request, and you decide. Tool
     <code>001</code> asks to spend. Tool <code>002</code> asks to share a view-only
-    key. 
+    key. Tool <code>003</code> asks to sign in with a domain wallet (see
+    <a href="#wallet-login">wallet login</a>).
   </p>
 
   <div class="card wide">
@@ -289,7 +374,9 @@
       </p>
       <p>
         The shared wallet is derived from the seed for that slot and domain (see
-        <a href="#seed-derivation">seed derivation</a>).
+        <a href="#seed-derivation">seed derivation</a>). Appending
+        <code>_challenge_&lt;challenge&gt;</code> also returns a tool <code>003</code>
+        sign-in signature in the same approval (see <a href="#wallet-login">wallet login</a>).
       </p>
     </div>
     <div class="player" data-src="assets/view-share.mp4">
@@ -324,6 +411,156 @@
         and txlog, which shows every send attempt from the wallet cache. Open it
         from the send plate or the wallets plate with the <code>actionlog</code>
         control.
+      </p>
+    </div>
+  </div>
+</section>
+
+<!-- ============================ WALLET LOGIN ============================ -->
+<section id="wallet-login">
+  <h2>wallet login</h2>
+  <p class="lede">
+    Sign in to a website with a Monero primary address (tool <code>003</code>).
+    No email, no password, no balance, and no blockchain transaction. The wallet
+    proves control of a domain-scoped route with an Ed25519 signature made by its
+    private spend key.
+    <a href="https://github.com/monerochan-ecosystem/monero-wallet-api/blob/master/mids/mid-0005.md" target="_blank" rel="noopener">MID 5 spec</a>,
+    <a href="https://github.com/monerochan-ecosystem/monero-wallet-api/tree/master/walletless-checkout" target="_blank" rel="noopener">reference server</a>.
+  </p>
+
+  <div class="card wide">
+    <div>
+      <h3>sign in with your wallet (tool 003)</h3>
+      <p>
+        A site puts a fresh random challenge into a same-origin tool link. Clicking
+        it opens the <strong>authorize wallet</strong> prompt in the wallets plate
+        without changing your active route until you choose one:
+      </p>
+      <p>
+        <code>https://shop.example/login#monerochan003_authorize_27401889473876047294787340798434336729</code>
+      </p>
+      <ol class="steps">
+        <li>click the sign-in link on the website</li>
+        <li>pick an eligible route for that site's domain in the wallet dropdown</li>
+        <li>click <code>AUTHORIZE</code> to sign the challenge, or <code>DISMISS</code> to refuse</li>
+        <li>the extension posts the primary address and signature to <code>POST /monerochan003/</code> on the same origin and follows <code>successUrl</code> if returned</li>
+      </ol>
+      <p class="note">
+        Requires HTTPS, or HTTP on <code>localhost</code>, <code>127.0.0.1</code>,
+        or <code>[::1]</code>. The link must point to the exact same origin
+        (scheme, host, and port) as the page. Signing discloses neither the spend
+        key nor the view key.
+      </p>
+    </div>
+    <div class="player" data-src="assets/wallet-login.mp4">
+      <video src="assets/wallet-login.mp4" muted preload="metadata" controls playsinline></video>
+      <button class="ptoggle" title="theatre mode">theatre</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div>
+      <h3>authorize prompt and domain routes</h3>
+      <p>
+        Only single-wallet routes belonging to the requesting site's domain
+        (<code>identity/&lt;domain&gt;/single/&lt;slot&gt;</code>) can sign in
+        there. Routes for other domains and <code>main/no_domain/single/0</code>
+        stay visible in the dropdown as disabled options. If your current route is
+        ineligible, <code>AUTHORIZE</code> stays disabled until you pick one for
+        that domain.
+      </p>
+      <p>
+        Picking a route in the dropdown also switches the main selected wallet
+        route and updates the primary address shown in the prompt. The raw
+        challenge string is kept out of the compact prompt and recorded in the
+        action log detail view.
+      </p>
+      <p class="note">
+        Because each site gets its own domain routes, accounts on different sites
+        do not share a primary address unless you reuse one yourself.
+      </p>
+    </div>
+    <div class="shots">
+      <figure class="shot">
+        <a href="assets/w16-authorize-wallet.png" target="_blank"><img src="assets/w16-authorize-wallet.png" alt="authorize wallet prompt" loading="lazy" /></a>
+        <figcaption>authorize wallet prompt in the wallets plate</figcaption>
+      </figure>
+    </div>
+  </div>
+
+  <div class="card">
+    <div>
+      <h3>one-step sign-up with tool 002</h3>
+      <p>
+        A site that needs a view key on sign-up, or wants the wallet to derive a
+        new domain route automatically, appends <code>_challenge_&lt;challenge&gt;</code>
+        to a tool <code>002</code> link:
+      </p>
+      <p>
+        <code>https://shop.example/signup#monerochan002_create_and_share_viewkey_slot_0_challenge_27401889473876047294787340798434336729</code>
+      </p>
+      <p>
+        Accepting creates <code>main/&lt;domain&gt;/single/&lt;slot&gt;</code> if
+        it does not exist yet, shares the view key, and sends the same tool
+        <code>003</code> signature in one <code>POST /monerochan002/</code>.
+        Because accounts are keyed by <code>primary_address</code>, clicking
+        sign-up with a wallet that already has an account signs straight into that
+        account instead of blocking you. On later visits, tool <code>003</code>
+        signs in without sharing the view key again.
+      </p>
+    </div>
+    <div class="shots">
+      <figure class="shot">
+        <a href="assets/w17-signup-share.png" target="_blank"><img src="assets/w17-signup-share.png" alt="view-only wallet share with challenge" loading="lazy" /></a>
+        <figcaption>tool 002 view-key share prompt for a domain slot</figcaption>
+      </figure>
+    </div>
+  </div>
+
+  <div class="card solo">
+    <div>
+      <h3>building with it</h3>
+      <p>
+        Install <code>@spirobel/monero-wallet-api</code> to build links and verify
+        signatures on the server. Each challenge is 16 random bytes formatted as an
+        unsigned decimal string (1 to 39 ASCII digits, no leading zero except
+        <code>0</code>), stored server-side against an <code>HttpOnly</code>,
+        <code>SameSite=Strict</code> cookie with a short expiry.
+      </p>
+      <ol class="steps">
+        <li>
+          <strong>create the link</strong>:
+          <code>tools["003"].counterparty.make({ challenge })</code> for sign-in, or
+          <code>tools["002"].counterparty.make({ wallet_slot, challenge })</code>
+          for sign-up with view-key share.
+        </li>
+        <li>
+          <strong>signed message</strong>: on approval, the wallet signs four
+          LF-separated UTF-8 lines (no trailing newline) with the route's Ed25519
+          private spend scalar and returns 128 lowercase hex characters:
+          <pre><code>monerochan003
+&lt;origin&gt;
+&lt;primary_address&gt;
+&lt;challenge&gt;</code></pre>
+        </li>
+        <li>
+          <strong>handle <code>POST /monerochan003/</code></strong>: the browser
+          posts JSON with the session cookie:
+          <pre><code>{"challenge":"27401889473876047294787340798434336729","primary_address":"4...","signature":"&lt;128 hex chars&gt;"}</code></pre>
+          Check the <code>Origin</code> header, load the unexpired challenge for
+          the cookie, verify with
+          <code>await tools["003"].counterparty.verify({ origin, challenge, primary_address, signature })</code>,
+          consume the challenge atomically once, set an <code>HttpOnly</code>
+          authenticated session cookie, and return
+          <code>{"ok":true,"successUrl":"/dashboard"}</code>
+          (<code>successUrl</code> is optional and must stay on the same origin).
+        </li>
+      </ol>
+      <p class="note">
+        See <code>walletless-checkout/merchant.ts</code> in
+        <a href="https://github.com/monerochan-ecosystem/monero-wallet-api/blob/master/walletless-checkout/merchant.ts" target="_blank" rel="noopener">monero-wallet-api</a>
+        for a complete Bun + SQLite implementation of both <code>/monerochan002/</code>
+        and <code>/monerochan003/</code>.
       </p>
     </div>
   </div>
@@ -703,10 +940,22 @@
 
 <script>
   // mark the nav item for the section in view
-  const links = [...document.querySelectorAll("#nav a")];
+  const links = [...document.querySelectorAll("#nav > a")];
+  const moreWrap = document.querySelector(".nav-more");
+  const moreBtn = document.querySelector(".nav-more-btn");
+  const moreMenu = document.getElementById("nav-more-menu");
+  const moreLinks = [...document.querySelectorAll("#nav-more-menu a")];
   const sections = links.map((a) => document.querySelector(a.getAttribute("href")));
+  const setMoreOpen = (open) => {
+    if (!moreMenu || !moreBtn) return;
+    moreMenu.hidden = !open;
+    moreBtn.setAttribute("aria-expanded", String(open));
+  };
   const mark = (link) => {
+    const href = link?.getAttribute("href");
     links.forEach((a) => a.classList.toggle("active", a === link));
+    moreLinks.forEach((a) => a.classList.toggle("active", a.getAttribute("href") === href));
+    if (moreBtn) moreBtn.classList.toggle("active", moreLinks.some((a) => a.getAttribute("href") === href));
   };
   let anim = 0;
   let lock = null;
@@ -781,8 +1030,30 @@
     a.addEventListener("click", (event) => {
       if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
       event.preventDefault();
+      setMoreOpen(false);
       go(a);
     });
+  });
+  moreLinks.forEach((a) => {
+    a.addEventListener("click", (event) => {
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+      event.preventDefault();
+      setMoreOpen(false);
+      const primary = links.find((l) => l.getAttribute("href") === a.getAttribute("href")) || a;
+      go(primary);
+    });
+  });
+  if (moreBtn) {
+    moreBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      setMoreOpen(moreMenu.hidden);
+    });
+  }
+  document.addEventListener("click", (event) => {
+    if (moreWrap && !moreWrap.contains(event.target)) setMoreOpen(false);
+  });
+  addEventListener("keydown", (event) => {
+    if (event.key === "Escape") setMoreOpen(false);
   });
   addEventListener("scroll", () => pick(true), { passive: true });
   pick(false);
